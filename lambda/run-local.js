@@ -17,8 +17,8 @@ run = async () => {
             periodo_inicio: '2023-01-01',
             periodo_fim: '2024-05-31',
             limit: '10',
-            offset: '0',
-            sort: 'periodo_inicio',
+            cursor: undefined,
+            sort: '-periodo_inicio',
         },
     };
 

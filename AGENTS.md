@@ -1,7 +1,7 @@
 # AGENTS.md — liraa-backend-serverless
 
 Backend serverless do LIRAa na AWS (us-east-1), provisionado com Terraform: API Gateway com
-autorizador Cognito → Lambda de validação → SNS → SQS → Lambda de processamento → MongoDB Atlas.
+autorizador Cognito → Lambda de validação → SNS → SQS → Lambda de processamento → DynamoDB.
 Uma terceira Lambda lista e exclui envios para administradores.
 
 ## Antes de mudar qualquer coisa, leia o liraa-docs
@@ -19,8 +19,8 @@ Leia, nesta ordem:
 3. `liraa-docs/adr/README.md` — decisões já tomadas, em especial a
    [ADR-0005](https://github.com/GleytonLima/liraa-docs/blob/main/adr/0005-backend-serverless-na-aws.md)
    (serverless), a
-   [ADR-0006](https://github.com/GleytonLima/liraa-docs/blob/main/adr/0006-mongodb-atlas-e-charts.md)
-   (MongoDB Atlas) e a
+   [ADR-0014](https://github.com/GleytonLima/liraa-docs/blob/main/adr/0014-dynamodb-no-lugar-do-mongodb-atlas.md)
+   (DynamoDB, com o modelo de chaves) e a
    [ADR-0007](https://github.com/GleytonLima/liraa-docs/blob/main/adr/0007-autenticacao-com-cognito.md)
    (Cognito).
 
@@ -31,8 +31,10 @@ Leia, nesta ordem:
   (`.github/workflows/deploy.yml`; só arquivos `.md` são ignorados). Não faça push sem
   autorização explícita.
 - Na AWS, use apenas operações de leitura, a menos que o pedido seja explícito.
-- Nunca grave credenciais do MongoDB ou da AWS em arquivos; elas vêm de variáveis e secrets.
-- O cluster MongoDB Atlas é da camada gratuita e pausa por inatividade.
+- Nunca grave credenciais da AWS em arquivos; elas vêm de variáveis e secrets. As Lambdas acessam
+  o DynamoDB pela permissão IAM, sem senha.
+- A API de envios segue `liraa-docs/specs/funcionalidades/api-envios.md` (F-API): paginação por
+  cursor, sem total.
 
 ## Comandos
 
@@ -46,8 +48,8 @@ cd ../infra && terraform plan   # só leitura; apply é feito pelo CI
 ## Mapa do código
 
 - `lambda/validador.js`, `lambda/validador-json-schema.js` — validação do envio
-- `lambda/processador.js` — grava no MongoDB
+- `lambda/processador.js` — grava no DynamoDB
 - `lambda/gerenciar-levantamentos.js` — GET/DELETE para `admin-group`
-- `lambda/adapters/` — acesso ao MongoDB e ao SNS
-- `infra/*.tf` — API Gateway, Lambdas, SNS, SQS, Cognito, secrets
+- `lambda/adapters/` — acesso ao DynamoDB e ao SNS
+- `infra/*.tf` — API Gateway, Lambdas, SNS, SQS, Cognito, DynamoDB (`dynamodb.tf`)
 - `docs/Alvarães-AM.lira` — exemplo real do arquivo do sistema oficial

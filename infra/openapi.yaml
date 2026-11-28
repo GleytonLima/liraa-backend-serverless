@@ -112,7 +112,7 @@ paths:
                 - name: municipio_uf
                   in: query
                   description: UF do estado no qual o LIRAa foi executado
-                  required: true
+                  required: false
                   schema:
                     type: string
                 - name: municipio_ibge
@@ -134,12 +134,12 @@ paths:
                   required: false
                   schema:
                     type: integer
-                - name: offset
+                - name: cursor
                   in: query
-                  description: Ponto de partida para retornar os itens
+                  description: Cursor devolvido pela página anterior; sem ele, a primeira página (ADR-0014)
                   required: false
                   schema:
-                    type: integer
+                    type: string
                 - name: periodo_inicio
                   in: query
                   description: Data de início do período
@@ -156,7 +156,7 @@ paths:
                     format: date
                 - name: sort
                   in: query
-                  description: Campo pelo qual ordenar os resultados (prefixe com '-' para ordenação descendente)
+                  description: periodo_inicio (crescente) ou -periodo_inicio (decrescente, padrão)
                   required: false
                   schema:
                     type: string

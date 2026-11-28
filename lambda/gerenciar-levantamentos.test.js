@@ -1,103 +1,106 @@
 const {handler, extrairFilterOptions} = require('./gerenciar-levantamentos');
-const {listarLevantamentos} = require('./adapters/database-adapter');
+const {listarLevantamentos, deletarLevantamento} = require('./adapters/database-adapter');
 
-jest.mock('./adapters/database-adapter');
+jest.mock('./adapters/database-adapter', () => {
+    class ErroRequisicao extends Error {}
+    return {listarLevantamentos: jest.fn(), deletarLevantamento: jest.fn(), ErroRequisicao};
+});
+const {ErroRequisicao} = require('./adapters/database-adapter');
 
-describe('Testes para gerenciar-levantamentos.js', () => {
+const evento = (extra = {}, grupos = ['admin-group']) => ({
+    requestContext: {
+        authorizer: {
+            claims: {
+                'sub': '123',
+                'cognito:username': 'testUser',
+                'cognito:groups': grupos,
+            },
+        },
+    },
+    queryStringParameters: null,
+    ...extra,
+});
+
+describe('gerenciar-levantamentos.js (F-API-002, F-API-003)', () => {
     beforeEach(() => {
         jest.clearAllMocks();
     });
 
-    test('Teste para a função handler com sucesso', async () => {
-        const mockEvent = {
-            requestContext: {
-                authorizer: {
-                    claims: {
-                        'sub': '123',
-                        'cognito:username': 'testUser',
-                        'cognito:groups': ['admin-group']
-                    },
-                },
-            },
-            queryStringParameters: null,
-        };
+    test('lista com cursor: devolve resultados, limite e o cursor da próxima página', async () => {
+        listarLevantamentos.mockResolvedValue({data: ['data1'], cursor: 'abc'});
 
-        const mockLevantamentos = {
-            total: 1,
-            data: ['data1'],
-        };
-
-        listarLevantamentos.mockResolvedValue(mockLevantamentos);
-
-        const response = await handler(mockEvent);
+        const response = await handler(evento());
 
         expect(response.statusCode).toBe(200);
-        expect(response.body).toBe(JSON.stringify({
-            results: mockLevantamentos.data,            
-            total: mockLevantamentos.total,
-            offset: 0,
-            limit: 10,
-        }));
+        expect(JSON.parse(response.body)).toEqual({results: ['data1'], limit: 10, cursor: 'abc'});
+        expect(listarLevantamentos).toHaveBeenCalledWith({}, {limit: 10, crescente: false});
     });
 
-    test('Teste para a função handler com erro', async () => {
-        const mockEvent = {
-            requestContext: {
-                authorizer: {
-                    claims: {
-                        'sub': '123',
-                        'cognito:username': 'testUser',
-                        'cognito:groups': ['admin-group']                        
-                    },
-                },
-            },
-            queryStringParameters: null,
-        };
+    test('sem admin-group: 403', async () => {
+        const response = await handler(evento({}, ['outro']));
+        expect(response.statusCode).toBe(403);
+        expect(listarLevantamentos).not.toHaveBeenCalled();
+    });
 
+    test('erro da requisição (cursor inválido): 400', async () => {
+        listarLevantamentos.mockRejectedValue(new ErroRequisicao('Cursor inválido'));
+
+        const response = await handler(evento({queryStringParameters: {cursor: 'x'}}));
+
+        expect(response.statusCode).toBe(400);
+        expect(JSON.parse(response.body).detail).toBe('Cursor inválido');
+    });
+
+    test('erro inesperado: 500', async () => {
         listarLevantamentos.mockRejectedValue(new Error('Erro'));
 
-        const response = await handler(mockEvent);
+        const response = await handler(evento());
 
         expect(response.statusCode).toBe(500);
-        expect(response.body).toBe(JSON.stringify({
+        expect(JSON.parse(response.body)).toEqual({
             type: 'https://httpstatuses.com/500',
             title: 'Erro interno',
             status: 500,
-            detail: new Error('Erro'),
-        }));
+            detail: 'Error: Erro',
+        });
     });
 
-    test('Teste para a função extrairFilterOptions', () => {
-        const mockEvent = {
+    test('DELETE apaga pelo id e responde 204', async () => {
+        deletarLevantamento.mockResolvedValue();
+
+        const response = await handler(evento({httpMethod: 'DELETE', pathParameters: {id: '1.2026-01-01.x'}}));
+
+        expect(response.statusCode).toBe(204);
+        expect(deletarLevantamento).toHaveBeenCalledWith('1.2026-01-01.x');
+    });
+
+    test('extrairFilterOptions: filtros, ordem crescente e cursor', () => {
+        const result = extrairFilterOptions({
             queryStringParameters: {
                 municipio_uf: 'UF',
                 municipio_ibge: '123',
                 periodo_inicio: '2022-01-01',
                 periodo_fim: '2022-12-31',
-                limit: '10',
-                offset: '0',
-                sort: 'periodo_inicio,-periodo_fim',
+                limit: '20',
+                sort: 'periodo_inicio',
+                cursor: 'abc',
             },
-        };
-
-        const result = extrairFilterOptions(mockEvent);
+        });
         expect(result).toEqual({
             filter: {
-                'registro.municipio_uf': 'UF',
-                'registro.municipio_ibge': 123,
-                'registro.periodo_inicio': {
-                    $gte: '2022-01-01',
-                    $lte: '2022-12-31',
-                },
+                municipio_uf: 'UF',
+                municipio_ibge: 123,
+                periodo_inicio: '2022-01-01',
+                periodo_fim: '2022-12-31',
             },
-            options: {
-                limit: 10,
-                offset: 0,
-                sort: {
-                    'registro.periodo_inicio': 1,
-                    'registro.periodo_fim': -1,
-                },
-            },
+            options: {limit: 20, crescente: true, cursor: 'abc'},
+        });
+    });
+
+    test('extrairFilterOptions: sem parâmetros, decrescente e limite 10', () => {
+        expect(extrairFilterOptions({queryStringParameters: null})).toEqual({
+            filter: {},
+            options: {limit: 10, crescente: false},
         });
     });
 });

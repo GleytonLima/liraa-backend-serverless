@@ -54,9 +54,6 @@ jobs:
 
     - name: Terraform Apply
       env:
-        TF_VAR_mongodb_username: ${{ secrets.MONGODB_USERNAME }}
-        TF_VAR_mongodb_password: ${{ secrets.MONGODB_PASSWORD }}
-        TF_VAR_mongodb_cluster: ${{ secrets.MONGODB_CLUSTER }}
         TF_VAR_google_client_id: ${{ secrets.GOOGLE_CLIENT_ID }}
         TF_VAR_google_client_secret: ${{ secrets.GOOGLE_CLIENT_SECRET }}
       run: cd infra && terraform apply -auto-approve

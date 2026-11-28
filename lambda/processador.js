@@ -7,13 +7,13 @@ function prepararResumo(documento) {
         municipio_uf: documento.registro.municipio_uf,
         municipio_ibge: documento.registro.municipio_ibge,
         municipio_nome: documento.registro.municipio_nome,
-        periodo_inicio: new Date(documento.registro.periodo_inicio),
-        periodo_fim: new Date(documento.registro.periodo_fim),
+        periodo_inicio: new Date(documento.registro.periodo_inicio).toISOString(),
+        periodo_fim: new Date(documento.registro.periodo_fim).toISOString(),
         iip_aegypti: documento.registro.iip_aegypti,
         ib_aegypti: documento.registro.ib_aegypti,
         iip_albopictus: documento.registro.iip_albopictus,
         ib_albopictus: documento.registro.ib_albopictus,
-        data_recebimento: new Date(documento.dados_recebimento.dataHora),
+        data_recebimento: new Date(documento.dados_recebimento.dataHora).toISOString(),
     };
 
     const classificacoes = documento.registro.dados.classificacoes_estrato_iip_aegypti;
@@ -32,6 +32,7 @@ function prepararResumo(documento) {
         dashboard[`criadouros_aegypti_${criadouroNome}`] = criadouro.quantidade;
     });
 
+    // Datas como texto ISO: o DynamoDB não guarda objetos Date (F-API-001).
     //vamos adicionar as coordenadas do municipio no documento que estamos inserindo a partir do arquivo de coordenadas. vamos ainda usar o tipo GeoJSON Object
     const coordenadas = require('./municipios-coordenadas.json');
     const municipio = coordenadas.find((municipio) => parseInt(municipio.i) === parseInt(documento.registro.municipio_ibge));

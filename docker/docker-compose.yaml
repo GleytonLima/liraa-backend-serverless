@@ -1,19 +1,17 @@
 version: '3'
 
+# DynamoDB Local para rodar as Lambdas na máquina (ADR-0014).
+# Depois de subir, crie a tabela com o comando do README (seção "Banco local").
 services:
-  mongodb:
-    image: mongo
-    container_name: mongodb_instance
+  dynamodb:
+    image: amazon/dynamodb-local
+    container_name: liraa_dynamodb_local
     restart: always
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: ""
-      MONGO_INITDB_ROOT_PASSWORD: ""
-      MONGO_INITDB_DATABASE: liraa
+    command: "-jar DynamoDBLocal.jar -sharedDb -dbPath /home/dynamodblocal/data"
     ports:
-      - "27017:27017"
+      - "8000:8000"
     volumes:
-      - ./init-mongo-db-with-collections.js:/docker-entrypoint-initdb.d/init-mongo-db-with-collections.js:ro
-      - mongodb_data:/data/db
+      - dynamodb_data:/home/dynamodblocal/data
 
 volumes:
-  mongodb_data:
+  dynamodb_data:

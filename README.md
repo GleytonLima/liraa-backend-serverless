@@ -13,13 +13,32 @@ O projeto foi desenvolvido utilizando as seguintes recursos da AWS:
 - AWS Cognito
 - AWS SNS
 - AWS SQS
-
-Para o banco de dados, foi utilizado o MongoDB, que foi hospedado no MongoDB Atlas.
+- Amazon DynamoDB (tabela `liraa-levantamentos`, criada pelo Terraform; ver a ADR-0014 no liraa-docs)
 
 ## Testes
 
 Para testar o projeto, é necessário ter o Node.js instalado na máquina. Após clonar o repositório, basta executar o comando `npm install` para instalar as dependências do projeto. Em seguida, acesse a pasta `lambda` e execute o comando `npm run test` para rodar os testes.
 
+
+## Banco local
+
+Para rodar as Lambdas na máquina (`lambda/run-local.js`, `lambda/run-local-processador.js`), suba o
+DynamoDB Local e crie a tabela com as mesmas chaves e índices de `infra/dynamodb.tf`:
+
+```bash
+docker compose -f docker/docker-compose.yaml up -d
+aws dynamodb create-table --endpoint-url http://localhost:8000 --region us-east-1 \
+  --table-name liraa-levantamentos \
+  --attribute-definitions AttributeName=PK,AttributeType=S AttributeName=SK,AttributeType=S \
+    AttributeName=GSI1PK,AttributeType=S AttributeName=GSI1SK,AttributeType=S \
+    AttributeName=GSI2PK,AttributeType=S AttributeName=GSI2SK,AttributeType=S \
+  --key-schema AttributeName=PK,KeyType=HASH AttributeName=SK,KeyType=RANGE \
+  --billing-mode PAY_PER_REQUEST \
+  --global-secondary-indexes \
+    'IndexName=por-uf,KeySchema=[{AttributeName=GSI1PK,KeyType=HASH},{AttributeName=GSI1SK,KeyType=RANGE}],Projection={ProjectionType=ALL}' \
+    'IndexName=por-ano,KeySchema=[{AttributeName=GSI2PK,KeyType=HASH},{AttributeName=GSI2SK,KeyType=RANGE}],Projection={ProjectionType=ALL}'
+export DYNAMODB_ENDPOINT=http://localhost:8000
+```
 
 ## Implantação manual
 
@@ -30,9 +49,6 @@ As seguintes variáveis de ambiente são necessárias para a implantação:
 
 ```
 export AWS_PROFILE=liraa
-export TF_VAR_mongodb_username=seu usuario
-export TF_VAR_mongodb_password=suasenha
-export TF_VAR_mongodb_cluster=o cluster do seu banco de dados
 export TF_VAR_google_client_id=seu cliente id criado via console do google
 export TF_VAR_google_client_secret=seu cliente secret criado via console do google
 ```

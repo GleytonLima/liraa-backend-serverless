@@ -44,9 +44,7 @@ resource "aws_lambda_function" "lambda_gerenciar_levantamentos" {
 
   environment {
     variables = {
-      MONGODB_USERNAME = var.mongodb_username
-      MONGODB_PASSWORD = var.mongodb_password
-      MONGODB_CLUSTER  = var.mongodb_cluster
+      TABELA_LEVANTAMENTOS = aws_dynamodb_table.levantamentos.name
     }
   }
 }

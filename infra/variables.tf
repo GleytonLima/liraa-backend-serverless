@@ -19,20 +19,9 @@ variable "lambda_function_gerenciar_levantamentos_name" {
   default     = "liraa_gerenciar_levantamentos"
 }
 
-variable "mongodb_username" {
-  type      = string
-  sensitive = true
-}
-
-variable "mongodb_password" {
-  type      = string
-  sensitive = true
-}
-
-
-variable "mongodb_cluster" {
-  type      = string
-  sensitive = true
+variable "tabela_levantamentos_name" {
+  description = "Nome da tabela DynamoDB dos envios (ADR-0014)"
+  default     = "liraa-levantamentos"
 }
 
 variable "google_client_id" {

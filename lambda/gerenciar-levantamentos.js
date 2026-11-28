@@ -1,55 +1,39 @@
 'use strict';
-const {listarLevantamentos, deletarLevantamento} = require('./adapters/database-adapter');
+const {listarLevantamentos, deletarLevantamento, ErroRequisicao} = require('./adapters/database-adapter');
 
+// Filtro e opções da listagem (F-API-002): UF, município, período, ordem pela data de início
+// (decrescente por padrão), limite e cursor da página anterior.
 const extrairFilterOptions = (event) => {
-    if (event.queryStringParameters) {
-        const filter = {};
-        if (event.queryStringParameters.municipio_uf) {
-            filter['registro.municipio_uf'] = event.queryStringParameters.municipio_uf;
-        }
-        if (event.queryStringParameters.municipio_ibge) {
-            filter['registro.municipio_ibge'] = parseInt(event.queryStringParameters.municipio_ibge);
-        }
-        if (event.queryStringParameters.periodo_inicio && event.queryStringParameters.periodo_fim) {
-            filter['registro.periodo_inicio'] = {
-                $gte: event.queryStringParameters.periodo_inicio,
-                $lte: event.queryStringParameters.periodo_fim,
-            };
-        }
-
-        const options = {};
-
-        const limit = event.queryStringParameters.limit !== undefined ? event.queryStringParameters.limit : 10;
-        options.limit = parseInt(limit);
-
-        const offset = event.queryStringParameters.offset !== undefined ? event.queryStringParameters.offset : 0;
-        options.offset = parseInt(offset);
-
-        if (event.queryStringParameters.sort) {
-            options.sort = {};
-            const sortFields = event.queryStringParameters.sort.split(',');
-            sortFields.forEach((field) => {
-                const sortValue = field.startsWith('-') ? -1 : 1;
-                const fieldName = field.startsWith('-') ? field.substring(1) : field;
-                if (fieldName == 'periodo_inicio' || fieldName == 'periodo_fim') {
-                    options.sort[`registro.${fieldName}`] = sortValue;
-                }
-            });
-        }
-        return {
-            filter,
-            options,
-        };
+    const q = event.queryStringParameters || {};
+    const filter = {};
+    if (q.municipio_uf) {
+        filter.municipio_uf = q.municipio_uf;
     }
-    return {
-        filter: {},
-        options: {
-            limit: 10, 
-            offset: 0, 
-            sort: {}
-        },
+    if (q.municipio_ibge) {
+        filter.municipio_ibge = parseInt(q.municipio_ibge);
+    }
+    if (q.periodo_inicio) {
+        filter.periodo_inicio = q.periodo_inicio;
+    }
+    if (q.periodo_fim) {
+        filter.periodo_fim = q.periodo_fim;
+    }
+    const options = {
+        limit: q.limit !== undefined ? parseInt(q.limit) : 10,
+        crescente: q.sort === 'periodo_inicio',
     };
+    if (q.cursor) {
+        options.cursor = q.cursor;
+    }
+    return {filter, options};
 };
+
+const resposta = (statusCode, corpo) => ({
+    statusCode,
+    isBase64Encoded: false,
+    headers: {'content-type': 'application/json', 'Access-Control-Allow-Origin': '*'},
+    body: JSON.stringify(corpo),
+});
 
 const handler = async (event, context) => {
     try {
@@ -60,59 +44,44 @@ const handler = async (event, context) => {
         const groups = event.requestContext.authorizer.claims['cognito:groups'];
         console.log(`Grupos: ${groups}`);
 
-        if (!groups.includes('admin-group')) {
-            return {
-                statusCode: 403,
-                isBase64Encoded: false,
-                headers: {'content-type': 'application/json', 'Access-Control-Allow-Origin': '*'},
-                body: JSON.stringify({
-                    type: 'https://httpstatuses.com/403',
-                    title: 'Acesso negado',
-                    status: 403,
-                    detail: 'Usuário não autorizado',
-                }),
-            };
+        if (!groups || !groups.includes('admin-group')) {
+            return resposta(403, {
+                type: 'https://httpstatuses.com/403',
+                title: 'Acesso negado',
+                status: 403,
+                detail: 'Usuário não autorizado',
+            });
         }
 
         if (event.httpMethod === 'DELETE') {
-            const id = event.pathParameters.id;
-            await deletarLevantamento(id);
-            return {
-                statusCode: 204,
-                isBase64Encoded: false,
-                headers: {'content-type': 'application/json', 'Access-Control-Allow-Origin': '*'},
-                body: JSON.stringify({}),
-            };
+            await deletarLevantamento(event.pathParameters.id);
+            return resposta(204, {});
         }
 
         const {filter, options} = extrairFilterOptions(event);
-
         const levantamentos = await listarLevantamentos(filter, options);
 
-        return {
-            statusCode: 200,
-            isBase64Encoded: false,
-            headers: {'content-type': 'application/json', 'Access-Control-Allow-Origin': '*'},
-            body: JSON.stringify({
-                results: levantamentos.data,                
-                total: levantamentos.total,
-                offset: options.offset,
-                limit: options.limit
-            }),
-        };
+        return resposta(200, {
+            results: levantamentos.data,
+            limit: options.limit,
+            cursor: levantamentos.cursor,
+        });
     } catch (error) {
         console.error(`error: ${error}`);
-        return {
-            statusCode: 500,
-            isBase64Encoded: false,
-            headers: {'content-type': 'application/json', 'Access-Control-Allow-Origin': '*'},
-            body: JSON.stringify({
-                type: 'https://httpstatuses.com/500',
-                title: 'Erro interno',
-                status: 500,
-                detail: error,
-            }),
-        };
+        if (error instanceof ErroRequisicao) {
+            return resposta(400, {
+                type: 'https://httpstatuses.com/400',
+                title: 'Requisição inválida',
+                status: 400,
+                detail: error.message,
+            });
+        }
+        return resposta(500, {
+            type: 'https://httpstatuses.com/500',
+            title: 'Erro interno',
+            status: 500,
+            detail: String(error),
+        });
     }
 };
 
