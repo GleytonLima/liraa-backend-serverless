@@ -1,8 +1,9 @@
 'use strict';
-const AWS = require('aws-sdk');
+// AWS SDK v3: já vem nos runtimes Node.js 18+ da Lambda; o aws-sdk v2 não tem mais suporte.
+const {SNSClient, PublishCommand} = require('@aws-sdk/client-sns');
 
 function buildSNS() {
-    return new AWS.SNS();
+    return new SNSClient({});
 }
 
 async function publishSnsMessage(payload, topicArn) {
@@ -12,7 +13,7 @@ async function publishSnsMessage(payload, topicArn) {
         Message: JSON.stringify(payload),
         TopicArn: topicArn,
     };
-    await sns.publish(params).promise();
+    await sns.send(new PublishCommand(params));
 }
 
 module.exports = {publishSnsMessage};

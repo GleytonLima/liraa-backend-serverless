@@ -1,4 +1,12 @@
 terraform {
+  # nodejs22.x exige o provider AWS 5.76 ou mais novo.
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.76"
+    }
+  }
+
   backend "s3" {
     bucket = "liraa-github-deploy"
     key    = "terraform.tfstate"
