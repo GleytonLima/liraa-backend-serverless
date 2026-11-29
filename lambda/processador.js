@@ -2,6 +2,10 @@
 
 const {inserirDocumento} = require('./adapters/database-adapter');
 
+// Índices do envio: o app manda dentro de `registro.dados` (schema da validação); envios antigos,
+// fora. Sem isso o resumo do ciclo ficava sem IIP e IB (achado no teste de ponta a ponta).
+const indice = (registro, nome) => registro.dados?.[nome] ?? registro[nome];
+
 function prepararResumo(documento) {
     const dashboard = {
         municipio_uf: documento.registro.municipio_uf,
@@ -9,10 +13,10 @@ function prepararResumo(documento) {
         municipio_nome: documento.registro.municipio_nome,
         periodo_inicio: new Date(documento.registro.periodo_inicio).toISOString(),
         periodo_fim: new Date(documento.registro.periodo_fim).toISOString(),
-        iip_aegypti: documento.registro.iip_aegypti,
-        ib_aegypti: documento.registro.ib_aegypti,
-        iip_albopictus: documento.registro.iip_albopictus,
-        ib_albopictus: documento.registro.ib_albopictus,
+        iip_aegypti: indice(documento.registro, 'iip_aegypti'),
+        ib_aegypti: indice(documento.registro, 'ib_aegypti'),
+        iip_albopictus: indice(documento.registro, 'iip_albopictus'),
+        ib_albopictus: indice(documento.registro, 'ib_albopictus'),
         data_recebimento: new Date(documento.dados_recebimento.dataHora).toISOString(),
     };
 
