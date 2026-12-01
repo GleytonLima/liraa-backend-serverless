@@ -55,7 +55,8 @@ resource "aws_cognito_user_pool_client" "example" {
   ]
   callback_urls = [
     "http://localhost:4200",
-    "https://liraa-app.web.app"
+    "https://liraa-app.web.app",
+    "https://liraa.maolabs.com.br"
   ]
   supported_identity_providers = ["COGNITO", "Google"]
 
