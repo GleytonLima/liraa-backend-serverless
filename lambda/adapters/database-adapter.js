@@ -18,6 +18,8 @@ const {
     GetCommand,
     PutCommand,
     QueryCommand,
+    ScanCommand,
+    UpdateCommand,
 } = require('@aws-sdk/lib-dynamodb');
 
 const FIM = '￿';
@@ -247,4 +249,49 @@ async function deletarLevantamento(id) {
     }
 }
 
-module.exports = {inserirDocumento, listarLevantamentos, deletarLevantamento, ErroRequisicao, chavesDoId};
+/**
+ * Exclusão de conta (spec F-CONTA-001): tira id, nome e e-mail de quem enviou de todos os envios
+ * dessa pessoa e mantém os índices do município (dado de saúde pública, não pessoal). Percorre a
+ * tabela inteira (Scan): a exclusão é rara e a tabela é pequena; um índice por usuário só valeria a
+ * pena com muitos envios.
+ * @param {string} idUsuario sub do Cognito de quem pediu a exclusão
+ * @return {Promise<number>} quantos envios foram anonimizados
+ */
+async function anonimizarEnviosDoUsuario(idUsuario) {
+    if (!idUsuario) {
+        throw new ErroRequisicao('Usuário sem identificador');
+    }
+    const cliente = buildCliente();
+    let anonimizados = 0;
+    let inicio;
+    do {
+        const pagina = await cliente.send(new ScanCommand({
+            TableName: tabela(),
+            FilterExpression: 'dados_recebimento.usuario.id = :id',
+            ExpressionAttributeValues: {':id': idUsuario},
+            ProjectionExpression: 'PK, SK',
+            ExclusiveStartKey: inicio,
+        }));
+        for (const {PK, SK} of pagina.Items ?? []) {
+            await cliente.send(new UpdateCommand({
+                TableName: tabela(),
+                Key: {PK, SK},
+                UpdateExpression: 'SET dados_recebimento.usuario = :anonimo',
+                ExpressionAttributeValues: {':anonimo': {anonimizado: true, anonimizadoEm: new Date().toISOString()}},
+            }));
+            anonimizados++;
+        }
+        inicio = pagina.LastEvaluatedKey;
+    } while (inicio);
+    console.log(`Envios anonimizados: ${anonimizados}`);
+    return anonimizados;
+}
+
+module.exports = {
+    inserirDocumento,
+    listarLevantamentos,
+    deletarLevantamento,
+    anonimizarEnviosDoUsuario,
+    ErroRequisicao,
+    chavesDoId,
+};

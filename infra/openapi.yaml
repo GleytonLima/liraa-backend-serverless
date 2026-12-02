@@ -206,6 +206,64 @@ paths:
                         responseTemplates:
                             application/json: |
                                 {}
+    /conta:
+        options:
+            summary: CORS support
+            description: Enable CORS by returning correct headers
+            responses:
+                "200":
+                    description: Default response for CORS method
+                    headers:
+                        Access-Control-Allow-Headers:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Methods:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Origin:
+                            schema:
+                                type: string
+                    content: {}
+            x-amazon-apigateway-integration:
+                type: mock
+                requestTemplates:
+                    application/json: |
+                        {
+                            "statusCode" : 200
+                        }
+                responses:
+                    default:
+                        statusCode: "200"
+                        responseParameters:
+                            method.response.header.Access-Control-Allow-Headers: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+                            method.response.header.Access-Control-Allow-Methods: "'*'"
+                            method.response.header.Access-Control-Allow-Origin: "'*'"
+                        responseTemplates:
+                            application/json: |
+                                {}
+        delete:
+            summary: Exclui a conta de quem está logado (F-CONTA-001)
+            description: Anonimiza os envios da pessoa (mantém os índices) e apaga o usuário do login.
+            responses:
+                "200":
+                    description: Conta excluída; devolve quantos envios foram anonimizados
+                    headers:
+                        Access-Control-Allow-Headers:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Methods:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Origin:
+                            schema:
+                                type: string
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
     /liraa/{id}:
         options:
             summary: CORS support

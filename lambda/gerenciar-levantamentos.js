@@ -1,5 +1,11 @@
 'use strict';
-const {listarLevantamentos, deletarLevantamento, ErroRequisicao} = require('./adapters/database-adapter');
+const {
+    listarLevantamentos,
+    deletarLevantamento,
+    anonimizarEnviosDoUsuario,
+    ErroRequisicao,
+} = require('./adapters/database-adapter');
+const {excluirUsuario} = require('./adapters/cognito-adapter');
 
 // Filtro e opções da listagem (F-API-002): UF, município, período, ordem pela data de início
 // (decrescente por padrão), limite e cursor da página anterior.
@@ -43,6 +49,15 @@ const handler = async (event, context) => {
         console.log(`Usuário: ${sub} (${name})`);
         const groups = event.requestContext.authorizer.claims['cognito:groups'];
         console.log(`Grupos: ${groups}`);
+
+        // Exclusão da própria conta (F-CONTA-001): qualquer usuário logado, só sobre si mesmo (o id
+        // vem do token, nunca do pedido). Primeiro anonimiza os envios; depois apaga o login, para
+        // uma falha no meio poder ser repetida sem deixar dado pessoal para trás.
+        if (event.resource === '/conta' && event.httpMethod === 'DELETE') {
+            const anonimizados = await anonimizarEnviosDoUsuario(sub);
+            await excluirUsuario(name);
+            return resposta(200, {anonimizados});
+        }
 
         if (!groups || !groups.includes('admin-group')) {
             return resposta(403, {

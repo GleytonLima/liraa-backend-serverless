@@ -1,10 +1,17 @@
 const {handler, extrairFilterOptions} = require('./gerenciar-levantamentos');
-const {listarLevantamentos, deletarLevantamento} = require('./adapters/database-adapter');
+const {listarLevantamentos, deletarLevantamento, anonimizarEnviosDoUsuario} = require('./adapters/database-adapter');
+const {excluirUsuario} = require('./adapters/cognito-adapter');
 
 jest.mock('./adapters/database-adapter', () => {
     class ErroRequisicao extends Error {}
-    return {listarLevantamentos: jest.fn(), deletarLevantamento: jest.fn(), ErroRequisicao};
+    return {
+        listarLevantamentos: jest.fn(),
+        deletarLevantamento: jest.fn(),
+        anonimizarEnviosDoUsuario: jest.fn(),
+        ErroRequisicao,
+    };
 });
+jest.mock('./adapters/cognito-adapter', () => ({excluirUsuario: jest.fn()}));
 const {ErroRequisicao} = require('./adapters/database-adapter');
 
 const evento = (extra = {}, grupos = ['admin-group']) => ({
@@ -102,5 +109,47 @@ describe('gerenciar-levantamentos.js (F-API-002, F-API-003)', () => {
             filter: {},
             options: {limit: 10, crescente: false},
         });
+    });
+});
+
+describe('exclusão de conta (F-CONTA-001)', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    test('qualquer usuário logado exclui a própria conta: anonimiza os envios e apaga o login', async () => {
+        anonimizarEnviosDoUsuario.mockResolvedValue(3);
+        const ordem = [];
+        anonimizarEnviosDoUsuario.mockImplementation(async () => {
+            ordem.push('anonimizar');
+            return 3;
+        });
+        excluirUsuario.mockImplementation(async () => {
+            ordem.push('excluir');
+        });
+
+        const response = await handler(evento({resource: '/conta', httpMethod: 'DELETE'}, ['outro']));
+
+        expect(response.statusCode).toBe(200);
+        expect(JSON.parse(response.body)).toEqual({anonimizados: 3});
+        expect(anonimizarEnviosDoUsuario).toHaveBeenCalledWith('123');
+        expect(excluirUsuario).toHaveBeenCalledWith('testUser');
+        expect(ordem).toEqual(['anonimizar', 'excluir']);
+    });
+
+    test('se anonimizar falhar, não apaga o login (dá para repetir)', async () => {
+        anonimizarEnviosDoUsuario.mockRejectedValue(new Error('falhou'));
+
+        const response = await handler(evento({resource: '/conta', httpMethod: 'DELETE'}));
+
+        expect(response.statusCode).toBe(500);
+        expect(excluirUsuario).not.toHaveBeenCalled();
+    });
+
+    test('a exclusão de envio de outra pessoa continua só para administradores', async () => {
+        const response = await handler(evento({httpMethod: 'DELETE', pathParameters: {id: 'x'}}, ['outro']));
+
+        expect(response.statusCode).toBe(403);
+        expect(deletarLevantamento).not.toHaveBeenCalled();
     });
 });

@@ -10,6 +10,13 @@ data "aws_iam_policy_document" "lambda_gerenciar_levantamentos_policy" {
 
     resources = ["*"]
   }
+
+  # Exclusão da própria conta (F-CONTA-001): apaga o usuário do login
+  statement {
+    effect    = "Allow"
+    actions   = ["cognito-idp:AdminDeleteUser"]
+    resources = [aws_cognito_user_pool.example.arn]
+  }
 }
 
 resource "aws_iam_role" "role_lambda_gerenciar_levantamentos" {
@@ -45,6 +52,7 @@ resource "aws_lambda_function" "lambda_gerenciar_levantamentos" {
   environment {
     variables = {
       TABELA_LEVANTAMENTOS = aws_dynamodb_table.levantamentos.name
+      USER_POOL_ID         = aws_cognito_user_pool.example.id
     }
   }
 }

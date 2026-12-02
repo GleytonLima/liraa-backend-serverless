@@ -80,6 +80,9 @@ data "aws_iam_policy_document" "tabela_levantamentos_gestao" {
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:DeleteItem",
+      # Exclusão de conta (F-CONTA-001): acha e anonimiza os envios da pessoa
+      "dynamodb:Scan",
+      "dynamodb:UpdateItem",
     ]
     resources = [
       aws_dynamodb_table.levantamentos.arn,
