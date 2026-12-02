@@ -39,8 +39,9 @@ const schemaLiraa = {
         municipio_nome: {
             type: 'string',
         },
+        // Fora do Brasil o app manda null (o município vem em municipio_codigo)
         municipio_ibge: {
-            type: ['integer', 'string'],
+            type: ['integer', 'string', 'null'],
         },
         periodo_inicio: {
             type: 'string',

@@ -191,4 +191,33 @@ describe('validadorJsonSchema', () => {
             },
         ]);
     });
+
+    test('envio de Honduras como o app manda (municipio_ibge null) passa no schema e no território', () => {
+        const {territorioDoRegistro} = require('./territorio');
+        const criadouros = ['A1', 'A2', 'B', 'C', 'D1', 'D2', 'E'].map((sigla, i) => ({quantidade: i ? 0 : 1, criadouro: {sigla}}));
+        const payload = {
+            municipio_uf: 'Francisco Morazán',
+            municipio_nome: 'Distrito Central',
+            municipio_ibge: null,
+            periodo_inicio: '2026-12-01',
+            periodo_fim: '2026-12-31',
+            tipo: 'LIRAa',
+            dados: {
+                iip_aegypti: 0.4, ib_aegypti: 0.4, iip_albopictus: 0, ib_albopictus: 0,
+                classificacoes_estrato_iip_aegypti: [
+                    {quantidade: 1, percentual: 100, risco: 'Baixo'},
+                    {quantidade: 0, percentual: 0, risco: 'Médio'},
+                    {quantidade: 0, percentual: 0, risco: 'Alto'},
+                ],
+                criadouros_aegypti: criadouros,
+            },
+            organizacao: '87urgld3',
+            pais: 'HN',
+            municipio_codigo: 'HN0801',
+            regiao_codigo: 'HN08',
+        };
+        const result = validadorJsonSchema(payload, validadorJsonSchema.schemaLiraa);
+        expect(result.errors).toBeNull();
+        expect(territorioDoRegistro(payload)).toEqual({pais: 'HN', regiao: 'HN08', municipio: 'HN0801'});
+    });
 });

@@ -879,6 +879,7 @@ components:
                     type: string
                 municipio_ibge:
                     type: string
+                    nullable: true
                 periodo_inicio:
                     type: string
                     format: date
