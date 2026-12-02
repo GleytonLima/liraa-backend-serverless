@@ -1,155 +1,252 @@
-const {handler, extrairFilterOptions} = require('./gerenciar-levantamentos');
-const {listarLevantamentos, deletarLevantamento, anonimizarEnviosDoUsuario} = require('./adapters/database-adapter');
+/* eslint-disable max-len */
+const {handler, extrairFilterOptions, usuarioDoToken} = require('./gerenciar-levantamentos');
+const db = require('./adapters/database-adapter');
+const orgs = require('./adapters/organizacoes-adapter');
 const {excluirUsuario} = require('./adapters/cognito-adapter');
+const {ErroConflito, ErroRequisicao} = require('./erros');
 
-jest.mock('./adapters/database-adapter', () => {
-    class ErroRequisicao extends Error {}
-    return {
-        listarLevantamentos: jest.fn(),
-        deletarLevantamento: jest.fn(),
-        anonimizarEnviosDoUsuario: jest.fn(),
-        ErroRequisicao,
-    };
+jest.mock('./adapters/database-adapter', () => ({
+    listarLevantamentos: jest.fn(),
+    deletarLevantamento: jest.fn(),
+    anonimizarEnviosDoUsuario: jest.fn(),
+    chavesDoId: jest.requireActual('./adapters/database-adapter').chavesDoId,
+}));
+jest.mock('./adapters/organizacoes-adapter', () => {
+    const real = jest.requireActual('./adapters/organizacoes-adapter');
+    const mock = {PAPEIS: real.PAPEIS, validarIdOrganizacao: real.validarIdOrganizacao};
+    Object.keys(real).filter((k) => typeof real[k] === 'function' && k !== 'validarIdOrganizacao')
+        .forEach((k) => (mock[k] = jest.fn()));
+    return mock;
 });
 jest.mock('./adapters/cognito-adapter', () => ({excluirUsuario: jest.fn()}));
-const {ErroRequisicao} = require('./adapters/database-adapter');
 
-const evento = (extra = {}, grupos = ['admin-group']) => ({
+const ORG = 'orgaaaa1';
+const UUID = '123e4567-e89b-12d3-a456-426614174000';
+
+const evento = (metodo, recurso, extra = {}) => ({
+    httpMethod: metodo,
+    resource: recurso,
     requestContext: {
-        authorizer: {
-            claims: {
-                'sub': '123',
-                'cognito:username': 'testUser',
-                'cognito:groups': grupos,
-            },
-        },
+        authorizer: {claims: {'sub': 'sub-ana', 'email': 'ana@saude.co', 'name': 'Ana', 'cognito:username': 'Google_1'}},
     },
     queryStringParameters: null,
+    pathParameters: null,
     ...extra,
 });
+const corpoDe = (r) => JSON.parse(r.body);
+/**
+ * Papel da Ana em qualquer organização.
+ * @param {string|null} papel null = não é membro
+ * @return {jest.Mock} o mock
+ */
+const comoPapel = (papel) => orgs.obterMembro.mockResolvedValue(papel ? {sub: 'sub-ana', papel} : null);
 
-describe('gerenciar-levantamentos.js (F-API-002, F-API-003)', () => {
+describe('gerenciar-levantamentos.js', () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        db.listarLevantamentos.mockResolvedValue({data: ['d1'], cursor: 'abc'});
     });
 
-    test('lista com cursor: devolve resultados, limite e o cursor da próxima página', async () => {
-        listarLevantamentos.mockResolvedValue({data: ['data1'], cursor: 'abc'});
-
-        const response = await handler(evento());
-
-        expect(response.statusCode).toBe(200);
-        expect(JSON.parse(response.body)).toEqual({results: ['data1'], limit: 10, cursor: 'abc'});
-        expect(listarLevantamentos).toHaveBeenCalledWith({}, {limit: 10, crescente: false});
+    test('usuário vem do token; nome do Google ou a parte do e-mail', () => {
+        expect(usuarioDoToken({'sub': 's', 'email': 'x@y.z', 'cognito:username': 'u'})).toEqual({id: 's', nome: 'x', email: 'x@y.z', username: 'u'});
     });
 
-    test('sem admin-group: 403', async () => {
-        const response = await handler(evento({}, ['outro']));
-        expect(response.statusCode).toBe(403);
-        expect(listarLevantamentos).not.toHaveBeenCalled();
+    test('rota desconhecida: 404', async () => {
+        expect((await handler(evento('PUT', '/nada'))).statusCode).toBe(404);
     });
 
-    test('erro da requisição (cursor inválido): 400', async () => {
-        listarLevantamentos.mockRejectedValue(new ErroRequisicao('Cursor inválido'));
+    describe('F-ORG-001 e F-ORG-002', () => {
+        test('qualquer pessoa logada, sem grupo nenhum, cria organização', async () => {
+            orgs.criarOrganizacao.mockResolvedValue({id: ORG, papel: 'dono'});
+            const r = await handler(evento('POST', '/organizacoes', {body: JSON.stringify({nome: 'SES Colômbia', pais: 'CO'})}));
+            expect(r.statusCode).toBe(201);
+            expect(orgs.criarOrganizacao).toHaveBeenCalledWith({nome: 'SES Colômbia', pais: 'CO'}, expect.objectContaining({id: 'sub-ana', nome: 'Ana'}));
+        });
 
-        const response = await handler(evento({queryStringParameters: {cursor: 'x'}}));
+        test('lista as organizações da pessoa', async () => {
+            orgs.listarDoUsuario.mockResolvedValue([{id: ORG}]);
+            expect(corpoDe(await handler(evento('GET', '/organizacoes')))).toEqual({organizacoes: [{id: ORG}]});
+        });
 
-        expect(response.statusCode).toBe(400);
-        expect(JSON.parse(response.body).detail).toBe('Cursor inválido');
-    });
+        test('corpo que não é JSON: 400', async () => {
+            expect((await handler(evento('POST', '/organizacoes', {body: '{'}))).statusCode).toBe(400);
+        });
 
-    test('erro inesperado: 500', async () => {
-        listarLevantamentos.mockRejectedValue(new Error('Erro'));
+        test('detalhe: membros e convites só para dono e gestor', async () => {
+            orgs.obterOrganizacao.mockResolvedValue({id: ORG, nome: 'SES'});
+            orgs.listarMembros.mockResolvedValue([{sub: 'x'}]);
+            orgs.listarConvites.mockResolvedValue([]);
+            const p = {pathParameters: {org: ORG}};
 
-        const response = await handler(evento());
+            comoPapel('agente');
+            expect(corpoDe(await handler(evento('GET', '/organizacoes/{org}', p)))).toEqual({id: ORG, nome: 'SES', papel: 'agente'});
+            comoPapel('gestor');
+            expect(corpoDe(await handler(evento('GET', '/organizacoes/{org}', p))).membros).toEqual([{sub: 'x'}]);
+            comoPapel(null);
+            expect((await handler(evento('GET', '/organizacoes/{org}', p))).statusCode).toBe(403);
+        });
 
-        expect(response.statusCode).toBe(500);
-        expect(JSON.parse(response.body)).toEqual({
-            type: 'https://httpstatuses.com/500',
-            title: 'Erro interno',
-            status: 500,
-            detail: 'Error: Erro',
+        test('renomear e apagar: só dono', async () => {
+            const p = {pathParameters: {org: ORG}, body: '{"nome":"Novo"}'};
+            comoPapel('gestor');
+            expect((await handler(evento('PATCH', '/organizacoes/{org}', p))).statusCode).toBe(403);
+            expect((await handler(evento('DELETE', '/organizacoes/{org}', p))).statusCode).toBe(403);
+            comoPapel('dono');
+            orgs.renomearOrganizacao.mockResolvedValue({id: ORG, nome: 'Novo'});
+            orgs.apagarOrganizacao.mockResolvedValue(7);
+            expect((await handler(evento('PATCH', '/organizacoes/{org}', p))).statusCode).toBe(200);
+            expect(corpoDe(await handler(evento('DELETE', '/organizacoes/{org}', p)))).toEqual({apagados: 7});
         });
     });
 
-    test('DELETE apaga pelo id e responde 204', async () => {
-        deletarLevantamento.mockResolvedValue();
+    describe('F-ORG-003: convites', () => {
+        const p = (papel) => ({pathParameters: {org: ORG}, body: JSON.stringify({papel})});
 
-        const response = await handler(evento({httpMethod: 'DELETE', pathParameters: {id: '1.2026-01-01.x'}}));
-
-        expect(response.statusCode).toBe(204);
-        expect(deletarLevantamento).toHaveBeenCalledWith('1.2026-01-01.x');
-    });
-
-    test('extrairFilterOptions: filtros, ordem crescente e cursor', () => {
-        const result = extrairFilterOptions({
-            queryStringParameters: {
-                municipio_uf: 'UF',
-                municipio_ibge: '123',
-                periodo_inicio: '2022-01-01',
-                periodo_fim: '2022-12-31',
-                limit: '20',
-                sort: 'periodo_inicio',
-                cursor: 'abc',
-            },
-        });
-        expect(result).toEqual({
-            filter: {
-                municipio_uf: 'UF',
-                municipio_ibge: 123,
-                periodo_inicio: '2022-01-01',
-                periodo_fim: '2022-12-31',
-            },
-            options: {limit: 20, crescente: true, cursor: 'abc'},
-        });
-    });
-
-    test('extrairFilterOptions: sem parâmetros, decrescente e limite 10', () => {
-        expect(extrairFilterOptions({queryStringParameters: null})).toEqual({
-            filter: {},
-            options: {limit: 10, crescente: false},
-        });
-    });
-});
-
-describe('exclusão de conta (F-CONTA-001)', () => {
-    beforeEach(() => {
-        jest.clearAllMocks();
-    });
-
-    test('qualquer usuário logado exclui a própria conta: anonimiza os envios e apaga o login', async () => {
-        anonimizarEnviosDoUsuario.mockResolvedValue(3);
-        const ordem = [];
-        anonimizarEnviosDoUsuario.mockImplementation(async () => {
-            ordem.push('anonimizar');
-            return 3;
-        });
-        excluirUsuario.mockImplementation(async () => {
-            ordem.push('excluir');
+        test('gestor convida gestor e agente, mas não dono; agente não convida', async () => {
+            orgs.criarConvite.mockResolvedValue({codigo: 'c'});
+            comoPapel('gestor');
+            expect((await handler(evento('POST', '/organizacoes/{org}/convites', p('agente')))).statusCode).toBe(201);
+            expect((await handler(evento('POST', '/organizacoes/{org}/convites', p('dono')))).statusCode).toBe(400);
+            comoPapel('dono');
+            expect((await handler(evento('POST', '/organizacoes/{org}/convites', p('dono')))).statusCode).toBe(201);
+            comoPapel('agente');
+            expect((await handler(evento('POST', '/organizacoes/{org}/convites', p('agente')))).statusCode).toBe(403);
         });
 
-        const response = await handler(evento({resource: '/conta', httpMethod: 'DELETE'}, ['outro']));
+        test('listar e revogar: dono e gestor', async () => {
+            orgs.listarConvites.mockResolvedValue([{codigo: 'c'}]);
+            comoPapel('gestor');
+            expect(corpoDe(await handler(evento('GET', '/organizacoes/{org}/convites', {pathParameters: {org: ORG}})))).toEqual({convites: [{codigo: 'c'}]});
+            expect((await handler(evento('DELETE', '/organizacoes/{org}/convites/{codigo}', {pathParameters: {org: ORG, codigo: 'c'}}))).statusCode).toBe(204);
+            expect(orgs.revogarConvite).toHaveBeenCalledWith(ORG, 'c');
+        });
 
-        expect(response.statusCode).toBe(200);
-        expect(JSON.parse(response.body)).toEqual({anonimizados: 3});
-        expect(anonimizarEnviosDoUsuario).toHaveBeenCalledWith('123');
-        expect(excluirUsuario).toHaveBeenCalledWith('testUser');
-        expect(ordem).toEqual(['anonimizar', 'excluir']);
+        test('ver e aceitar convite: qualquer pessoa logada', async () => {
+            orgs.obterConvite.mockResolvedValue({nome: 'SES'});
+            orgs.aceitarConvite.mockResolvedValue({id: ORG, papel: 'agente'});
+            const p = {pathParameters: {codigo: 'abc'}};
+            expect(corpoDe(await handler(evento('GET', '/convites/{codigo}', p)))).toEqual({nome: 'SES'});
+            expect(corpoDe(await handler(evento('POST', '/convites/{codigo}', p)))).toEqual({id: ORG, papel: 'agente'});
+            expect(orgs.aceitarConvite).toHaveBeenCalledWith('abc', expect.objectContaining({id: 'sub-ana'}));
+        });
     });
 
-    test('se anonimizar falhar, não apaga o login (dá para repetir)', async () => {
-        anonimizarEnviosDoUsuario.mockRejectedValue(new Error('falhou'));
+    describe('F-ORG-004: membros', () => {
+        const membro = (sub, extra = {}) => ({pathParameters: {org: ORG, sub}, ...extra});
 
-        const response = await handler(evento({resource: '/conta', httpMethod: 'DELETE'}));
+        test('só o dono muda papel', async () => {
+            orgs.definirPapel.mockResolvedValue({papel: 'dono'});
+            comoPapel('gestor');
+            expect((await handler(evento('PUT', '/organizacoes/{org}/membros/{sub}', membro('b', {body: '{"papel":"dono"}'})))).statusCode).toBe(403);
+            comoPapel('dono');
+            expect((await handler(evento('PUT', '/organizacoes/{org}/membros/{sub}', membro('b', {body: '{"papel":"dono"}'})))).statusCode).toBe(200);
+            expect(orgs.definirPapel).toHaveBeenCalledWith(ORG, 'b', 'dono');
+        });
 
-        expect(response.statusCode).toBe(500);
-        expect(excluirUsuario).not.toHaveBeenCalled();
+        test('último dono: o 409 do adaptador chega ao app', async () => {
+            comoPapel('dono');
+            orgs.definirPapel.mockRejectedValue(new ErroConflito('A organização precisa de pelo menos um dono.'));
+            const r = await handler(evento('PUT', '/organizacoes/{org}/membros/{sub}', membro('sub-ana', {body: '{"papel":"gestor"}'})));
+            expect(r.statusCode).toBe(409);
+        });
+
+        test('gestor remove agente, não gestor; qualquer um sai sozinho', async () => {
+            orgs.obterMembro.mockImplementation(async (org, sub) => ({
+                'sub-ana': {papel: 'gestor'}, 'agente1': {papel: 'agente'}, 'gestor2': {papel: 'gestor'},
+            })[sub]);
+            expect((await handler(evento('DELETE', '/organizacoes/{org}/membros/{sub}', membro('agente1')))).statusCode).toBe(204);
+            expect((await handler(evento('DELETE', '/organizacoes/{org}/membros/{sub}', membro('gestor2')))).statusCode).toBe(403);
+            expect((await handler(evento('DELETE', '/organizacoes/{org}/membros/{sub}', membro('sub-ana')))).statusCode).toBe(204);
+            expect(orgs.removerMembro).toHaveBeenCalledTimes(2);
+        });
     });
 
-    test('a exclusão de envio de outra pessoa continua só para administradores', async () => {
-        const response = await handler(evento({httpMethod: 'DELETE', pathParameters: {id: 'x'}}, ['outro']));
+    describe('F-ORG-005: painel de envios', () => {
+        test('dono e gestor listam com cursor; agente e quem não é membro: 403', async () => {
+            const q = {queryStringParameters: {org: ORG, pais: 'BR'}};
+            comoPapel('gestor');
+            const r = await handler(evento('GET', '/liraa', q));
+            expect(corpoDe(r)).toEqual({results: ['d1'], limit: 10, cursor: 'abc'});
+            expect(db.listarLevantamentos).toHaveBeenCalledWith({org: ORG, pais: 'BR'}, {limit: 10, crescente: false});
 
-        expect(response.statusCode).toBe(403);
-        expect(deletarLevantamento).not.toHaveBeenCalled();
+            comoPapel('agente');
+            expect((await handler(evento('GET', '/liraa', q))).statusCode).toBe(403);
+            comoPapel(null);
+            expect((await handler(evento('GET', '/liraa', q))).statusCode).toBe(403);
+        });
+
+        test('sem organização válida ou sem território: 400', async () => {
+            comoPapel('dono');
+            expect((await handler(evento('GET', '/liraa', {queryStringParameters: {pais: 'BR'}}))).statusCode).toBe(400);
+            expect((await handler(evento('GET', '/liraa', {queryStringParameters: {org: ORG}}))).statusCode).toBe(400);
+        });
+
+        test('erro da requisição do adaptador (cursor inválido): 400; inesperado: 500', async () => {
+            comoPapel('dono');
+            const q = {queryStringParameters: {org: ORG, pais: 'BR', cursor: 'x'}};
+            db.listarLevantamentos.mockRejectedValueOnce(new ErroRequisicao('Cursor inválido'));
+            expect(corpoDe(await handler(evento('GET', '/liraa', q))).detail).toBe('Cursor inválido');
+            db.listarLevantamentos.mockRejectedValueOnce(new Error('Erro'));
+            expect((await handler(evento('GET', '/liraa', q))).statusCode).toBe(500);
+        });
+
+        test('apagar envio: confere o papel na organização do id', async () => {
+            const id = `${ORG}.BR1302603.2026-01-01.${UUID}`;
+            comoPapel('agente');
+            expect((await handler(evento('DELETE', '/liraa/{id}', {pathParameters: {id}}))).statusCode).toBe(403);
+            comoPapel('gestor');
+            expect((await handler(evento('DELETE', '/liraa/{id}', {pathParameters: {id}}))).statusCode).toBe(204);
+            expect(orgs.obterMembro).toHaveBeenLastCalledWith(ORG, 'sub-ana');
+            expect(db.deletarLevantamento).toHaveBeenCalledWith(id);
+        });
+
+        test('extrairFilterOptions: território, atalhos do Brasil, ordem e cursor', () => {
+            expect(extrairFilterOptions({queryStringParameters: {
+                org: ORG, municipio_uf: 'am', municipio_ibge: '1302603', periodo_inicio: '2022-01-01',
+                periodo_fim: '2022-12-31', limit: '20', sort: 'periodo_inicio', cursor: 'abc',
+            }})).toEqual({
+                filter: {org: ORG, regiao: 'BR13', municipio: 'BR1302603', periodo_inicio: '2022-01-01', periodo_fim: '2022-12-31'},
+                options: {limit: 20, crescente: true, cursor: 'abc'},
+            });
+            expect(extrairFilterOptions({queryStringParameters: {pais: 'hn', regiao: 'hn08', municipio: 'hn0801', municipio_uf: 'AM'}}).filter)
+                .toEqual({pais: 'HN', regiao: 'HN08', municipio: 'HN0801'});
+            expect(extrairFilterOptions({queryStringParameters: null})).toEqual({filter: {}, options: {limit: 10, crescente: false}});
+        });
+    });
+
+    describe('F-CONTA-001 e F-ORG-006: exclusão de conta', () => {
+        test('sem bloqueio: sai das organizações, anonimiza e só então apaga o login', async () => {
+            const ordem = [];
+            orgs.organizacoesComoUnicoDono.mockResolvedValue([]);
+            orgs.sairDeTodas.mockImplementation(async () => ordem.push('sair'));
+            db.anonimizarEnviosDoUsuario.mockImplementation(async () => {
+                ordem.push('anonimizar');
+                return 3;
+            });
+            excluirUsuario.mockImplementation(async () => ordem.push('excluir'));
+
+            const r = await handler(evento('DELETE', '/conta'));
+
+            expect(r.statusCode).toBe(200);
+            expect(corpoDe(r)).toEqual({anonimizados: 3});
+            expect(excluirUsuario).toHaveBeenCalledWith('Google_1');
+            expect(ordem).toEqual(['sair', 'anonimizar', 'excluir']);
+        });
+
+        test('única dona de alguma organização: 409 com os nomes, e nada é apagado', async () => {
+            orgs.organizacoesComoUnicoDono.mockResolvedValue([{id: ORG, nome: 'SES'}]);
+            const r = await handler(evento('DELETE', '/conta'));
+            expect(r.statusCode).toBe(409);
+            expect(corpoDe(r).organizacoes).toEqual([{id: ORG, nome: 'SES'}]);
+            expect(orgs.sairDeTodas).not.toHaveBeenCalled();
+            expect(excluirUsuario).not.toHaveBeenCalled();
+        });
+
+        test('se anonimizar falhar, não apaga o login (dá para repetir)', async () => {
+            orgs.organizacoesComoUnicoDono.mockResolvedValue([]);
+            db.anonimizarEnviosDoUsuario.mockRejectedValue(new Error('falhou'));
+            expect((await handler(evento('DELETE', '/conta'))).statusCode).toBe(500);
+            expect(excluirUsuario).not.toHaveBeenCalled();
+        });
     });
 });

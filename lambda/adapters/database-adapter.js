@@ -2,13 +2,17 @@
 /**
  * Envios do LIRAa no DynamoDB (ADR-0014; spec F-API-001 a F-API-003 no liraa-docs).
  *
- * Itens da tabela:
- * - envio: PK `MUN#<ibge>`, SK `ENVIO#<periodo_inicio>#<uuid>`;
- *   índice `por-uf` (GSI1PK `UF#<uf>`, GSI1SK `<periodo_inicio>#<ibge>`) e
- *   índice `por-ano` (GSI2PK `ANO#<ano>`, GSI2SK `<periodo_inicio>#<ibge>`);
- * - resumo atual do ciclo: PK `MAPA#<ano>`, SK `<ibge>` (o envio mais recente do município no ano).
+ * Itens da tabela, pela organização (ADR-0018) e pelo código de território (`BR1302603`, `HN0801`;
+ * região `BR13`, `HN08`):
+ * - envio: PK `ORG#<org>#MUN#<municipio>`, SK `ENVIO#<periodo_inicio>#<uuid>`;
+ *   índice `por-uf` (GSI1PK `ORG#<org>#REG#<regiao>`, GSI1SK `<periodo_inicio>#<municipio>`) e
+ *   índice `por-ano` (GSI2PK `ORG#<org>#ANO#<pais>#<ano>`, GSI2SK `<periodo_inicio>#<municipio>`);
+ * - resumo atual do ciclo: PK `ORG#<org>#MAPA#<pais>#<ano>`, SK `<municipio>` (o envio mais recente
+ *   do município no ano).
+ * Organizações, membros e convites: organizacoes-adapter.js.
  *
- * O `_id` de um envio é `<ibge>.<periodo_inicio>.<uuid>`: dá para chegar às chaves sem consultar.
+ * O `_id` de um envio é `<org>.<municipio>.<periodo_inicio>.<uuid>`: dá para chegar às chaves sem
+ * consultar.
  */
 const {randomUUID} = require('crypto');
 const {DynamoDBClient} = require('@aws-sdk/client-dynamodb');
@@ -26,14 +30,8 @@ const FIM = '￿';
 const LIMITE_MAXIMO = 100;
 const ATRIBUTOS_DE_CHAVE = ['PK', 'SK', 'GSI1PK', 'GSI1SK', 'GSI2PK', 'GSI2SK'];
 
-/** Erro causado pela requisição (cursor ou id inválido): a API responde 400. */
-class ErroRequisicao extends Error {
-    constructor(mensagem) {
-        super(mensagem);
-        this.name = 'ErroRequisicao';
-        this.statusCode = 400;
-    }
-}
+const {ErroRequisicao} = require('../erros');
+const {territorioDoRegistro} = require('../territorio');
 
 function buildCliente() {
     // DYNAMODB_ENDPOINT só em desenvolvimento local (DynamoDB Local no docker-compose).
@@ -50,12 +48,21 @@ function tabela() {
 const dia = (valor) => String(valor ?? '').substring(0, 10);
 
 function chavesDoId(id) {
-    const partes = /^(\d+)\.(\d{4}-\d{2}-\d{2})\.([0-9a-f-]{36})$/.exec(String(id ?? ''));
+    const formato = /^([a-z0-9]{8})\.([A-Z]{2}[0-9A-Z]*)\.(\d{4}-\d{2}-\d{2})\.([0-9a-f-]{36})$/;
+    const partes = formato.exec(String(id ?? ''));
     if (!partes) {
         throw new ErroRequisicao('Id de levantamento inválido');
     }
-    const [, ibge, periodo, uuid] = partes;
-    return {ibge, periodo, ano: periodo.substring(0, 4), PK: `MUN#${ibge}`, SK: `ENVIO#${periodo}#${uuid}`};
+    const [, org, municipio, periodo, uuid] = partes;
+    return {
+        org,
+        municipio,
+        pais: municipio.substring(0, 2),
+        periodo,
+        ano: periodo.substring(0, 4),
+        PK: `ORG#${org}#MUN#${municipio}`,
+        SK: `ENVIO#${periodo}#${uuid}`,
+    };
 }
 
 function semChaves(item) {
@@ -64,12 +71,17 @@ function semChaves(item) {
     return copia;
 }
 
+// Território gravado no envio pelo validador; envios antigos na fila não têm, e são do Brasil.
+const territorioDoEnvio = (envio) => envio.territorio ?? territorioDoRegistro(envio.registro);
+
 function itemDoMapa(envio) {
     const {registro} = envio;
+    const territorio = territorioDoEnvio(envio);
     return {
-        PK: `MAPA#${dia(registro.periodo_inicio).substring(0, 4)}`,
-        SK: String(registro.municipio_ibge),
+        PK: `ORG#${envio.organizacao}#MAPA#${territorio.pais}#${dia(registro.periodo_inicio).substring(0, 4)}`,
+        SK: territorio.municipio,
         _id: envio._id,
+        territorio,
         periodo_inicio: dia(registro.periodo_inicio),
         municipio_ibge: registro.municipio_ibge,
         municipio_uf: registro.municipio_uf,
@@ -102,17 +114,23 @@ async function inserirDocumento(documento) {
     const cliente = buildCliente();
     const {registro} = documento;
     const periodo = dia(registro.periodo_inicio);
-    const ibge = String(registro.municipio_ibge);
+    const org = documento.organizacao;
+    if (!/^[a-z0-9]{8}$/.test(String(org ?? ''))) {
+        throw new ErroRequisicao('Envio sem organização');
+    }
+    const territorio = territorioDoEnvio(documento);
+    const {municipio} = territorio;
     const uuid = randomUUID();
     const envio = {
         ...documento,
-        _id: `${ibge}.${periodo}.${uuid}`,
-        PK: `MUN#${ibge}`,
+        territorio,
+        _id: `${org}.${municipio}.${periodo}.${uuid}`,
+        PK: `ORG#${org}#MUN#${municipio}`,
         SK: `ENVIO#${periodo}#${uuid}`,
-        GSI1PK: `UF#${registro.municipio_uf}`,
-        GSI1SK: `${periodo}#${ibge}`,
-        GSI2PK: `ANO#${periodo.substring(0, 4)}`,
-        GSI2SK: `${periodo}#${ibge}`,
+        GSI1PK: `ORG#${org}#REG#${territorio.regiao}`,
+        GSI1SK: `${periodo}#${municipio}`,
+        GSI2PK: `ORG#${org}#ANO#${territorio.pais}#${periodo.substring(0, 4)}`,
+        GSI2SK: `${periodo}#${municipio}`,
     };
 
     await cliente.send(new PutCommand({TableName: tabela(), Item: envio}));
@@ -121,23 +139,31 @@ async function inserirDocumento(documento) {
     return envio._id;
 }
 
-// As consultas (partições) que cobrem o filtro, na ordem pedida (F-API-002).
+// As consultas (partições) que cobrem o filtro, na ordem pedida (F-API-002). O filtro traz a
+// organização e códigos de território: `municipio`, `regiao` ou `pais` (vale o mais específico).
 function consultasDoFiltro(filtro, crescente) {
+    if (!/^[a-z0-9]{8}$/.test(String(filtro.org ?? ''))) {
+        throw new ErroRequisicao('Informe a organização');
+    }
+    const org = `ORG#${filtro.org}#`;
     const ano = String(new Date().getFullYear());
     const inicio = dia(filtro.periodo_inicio) || `${ano}-01-01`;
     const fim = dia(filtro.periodo_fim) || `${ano}-12-31`;
 
-    if (filtro.municipio_ibge) {
+    if (filtro.municipio) {
         return [{
-            chave: 'PK', ordem: 'SK', valor: `MUN#${filtro.municipio_ibge}`,
+            chave: 'PK', ordem: 'SK', valor: `${org}MUN#${filtro.municipio}`,
             de: `ENVIO#${inicio}`, ate: `ENVIO#${fim}#${FIM}`,
         }];
     }
-    if (filtro.municipio_uf) {
+    if (filtro.regiao) {
         return [{
-            indice: 'por-uf', chave: 'GSI1PK', ordem: 'GSI1SK', valor: `UF#${filtro.municipio_uf}`,
+            indice: 'por-uf', chave: 'GSI1PK', ordem: 'GSI1SK', valor: `${org}REG#${filtro.regiao}`,
             de: inicio, ate: `${fim}#${FIM}`,
         }];
+    }
+    if (!filtro.pais) {
+        throw new ErroRequisicao('Informe pais, regiao ou municipio');
     }
     const anos = [];
     for (let a = Number(inicio.substring(0, 4)); a <= Number(fim.substring(0, 4)); a++) {
@@ -147,7 +173,7 @@ function consultasDoFiltro(filtro, crescente) {
         anos.reverse();
     }
     return anos.map((a) => ({
-        indice: 'por-ano', chave: 'GSI2PK', ordem: 'GSI2SK', valor: `ANO#${a}`,
+        indice: 'por-ano', chave: 'GSI2PK', ordem: 'GSI2SK', valor: `${org}ANO#${filtro.pais}#${a}`,
         de: inicio, ate: `${fim}#${FIM}`,
     }));
 }
@@ -226,11 +252,11 @@ async function listarLevantamentos(filtro = {}, opcoes = {}) {
 // mais recente que sobrou no ano, ou some (F-API-003).
 async function deletarLevantamento(id) {
     const cliente = buildCliente();
-    const {ibge, ano, PK, SK} = chavesDoId(id);
+    const {org, municipio, pais, ano, PK, SK} = chavesDoId(id);
 
     await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK, SK}}));
 
-    const chaveMapa = {PK: `MAPA#${ano}`, SK: ibge};
+    const chaveMapa = {PK: `ORG#${org}#MAPA#${pais}#${ano}`, SK: municipio};
     const {Item: mapa} = await cliente.send(new GetCommand({TableName: tabela(), Key: chaveMapa}));
     if (!mapa || mapa._id !== id) {
         return;
@@ -294,4 +320,7 @@ module.exports = {
     anonimizarEnviosDoUsuario,
     ErroRequisicao,
     chavesDoId,
+    itemDoMapa,
+    buildCliente,
+    tabela,
 };

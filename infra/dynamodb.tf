@@ -80,7 +80,7 @@ data "aws_iam_policy_document" "tabela_levantamentos_gestao" {
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:DeleteItem",
-      # Exclusão de conta (F-CONTA-001): acha e anonimiza os envios da pessoa
+      # Exclusão de conta (F-CONTA-001) e de organização (F-ORG-005): percorre a tabela
       "dynamodb:Scan",
       "dynamodb:UpdateItem",
     ]
@@ -89,6 +89,25 @@ data "aws_iam_policy_document" "tabela_levantamentos_gestao" {
       "${aws_dynamodb_table.levantamentos.arn}/index/*",
     ]
   }
+}
+
+# Validação do envio (F-ORG-005): lê a filiação de quem envia à organização
+data "aws_iam_policy_document" "tabela_levantamentos_leitura" {
+  statement {
+    effect    = "Allow"
+    actions   = ["dynamodb:GetItem"]
+    resources = [aws_dynamodb_table.levantamentos.arn]
+  }
+}
+
+resource "aws_iam_policy" "tabela_levantamentos_leitura" {
+  name   = "liraa_tabela_levantamentos_leitura"
+  policy = data.aws_iam_policy_document.tabela_levantamentos_leitura.json
+}
+
+resource "aws_iam_role_policy_attachment" "validacao_tabela" {
+  role       = aws_iam_role.role_lambda_validacao.name
+  policy_arn = aws_iam_policy.tabela_levantamentos_leitura.arn
 }
 
 resource "aws_iam_policy" "tabela_levantamentos_escrita" {

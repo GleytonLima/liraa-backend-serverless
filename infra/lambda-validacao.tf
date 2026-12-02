@@ -43,7 +43,9 @@ resource "aws_lambda_function" "lambda_validacao" {
   runtime = "nodejs22.x"
 
   environment {
-    variables = {}
+    variables = {
+      TABELA_LEVANTAMENTOS = aws_dynamodb_table.levantamentos.name
+    }
   }
 }
 

@@ -9,14 +9,30 @@ ajvFormats(ajv);
 const schemaLiraa = {
     required: [
         'dados',
-        'municipio_ibge',
+        'organizacao',
         'municipio_nome',
         'municipio_uf',
         'periodo_fim',
         'periodo_inicio',
     ],
     type: 'object',
+    // Organização (id) e território (F-TER): no Brasil, municipio_ibge; nos demais países,
+    // municipio_codigo e regiao_codigo (P-codes). A coerência é conferida em territorio.js.
     properties: {
+        organizacao: {
+            type: 'string',
+            pattern: '^[a-z0-9]{8}$',
+        },
+        pais: {
+            type: 'string',
+            pattern: '^[A-Za-z]{2}$',
+        },
+        municipio_codigo: {
+            type: 'string',
+        },
+        regiao_codigo: {
+            type: 'string',
+        },
         municipio_uf: {
             type: 'string',
         },

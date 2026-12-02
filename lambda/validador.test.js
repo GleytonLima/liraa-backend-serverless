@@ -1,141 +1,72 @@
+/* eslint-disable max-len */
 const {handler} = require('./validador');
 const validadorJsonSchema = require('./validador-json-schema');
 const snsAdapter = require('./adapters/sns-adapter');
+const {obterMembro} = require('./adapters/organizacoes-adapter');
 
-jest.mock('./adapters/sns-adapter', () => {
-    return {
-        publishSnsMessage: jest.fn(),
-    };
-});
-
+jest.mock('./adapters/sns-adapter', () => ({publishSnsMessage: jest.fn()}));
+jest.mock('./adapters/organizacoes-adapter', () => ({obterMembro: jest.fn()}));
 jest.mock('./validador-json-schema');
 
-mockContext = {
+const mockContext = {
     awsRequestId: '123',
     invokedFunctionArn: 'arn:aws:lambda:us-east-1:123456789012:function:my-function',
 };
+const ORG = 'orgaaaa1';
 
-describe('Handler tests', () => {
+const enviar = (corpo) => handler({
+    body: typeof corpo === 'string' ? corpo : JSON.stringify(corpo),
+    requestContext: {authorizer: {claims: {'sub': 'sub-ana', 'email': 'a@b.c', 'cognito:username': 'ana'}}},
+}, mockContext);
+
+describe('validador (POST /liraa)', () => {
     beforeEach(() => {
-        validadorJsonSchema.mockReset();
-        snsAdapter.publishSnsMessage.mockReset();
+        jest.clearAllMocks();
+        validadorJsonSchema.mockImplementation(() => ({valid: true}));
+        snsAdapter.publishSnsMessage.mockResolvedValue();
+        obterMembro.mockResolvedValue({sub: 'sub-ana', papel: 'agente'});
     });
 
-    test('Deve tratar evento valido', async () => {
-        const event = {
-            body: '{}',
-            requestContext: {
-                authorizer: {
-                    claims: {
-                        'sub': '123',
-                        'email': 'test@example.com',
-                        'cognito:user': 'Test User',
-                        'cognito:groups': ['user-group'],
-                    },
-                },
-            },
-        };
-        validadorJsonSchema.mockImplementation(() => ({valid: true}));
-
-        snsAdapter.publishSnsMessage.mockResolvedValue();
-
-        const result = await handler(event, mockContext);
+    test('membro da organização envia; a mensagem leva organização, território e quem enviou', async () => {
+        const result = await enviar({organizacao: ORG, municipio_ibge: 1302603});
 
         expect(result.statusCode).toBe(200);
-        expect(validadorJsonSchema).toHaveBeenCalledWith(JSON.parse(event.body), validadorJsonSchema.schemaLiraa);
-        expect(snsAdapter.publishSnsMessage).toHaveBeenCalled();
+        expect(obterMembro).toHaveBeenCalledWith(ORG, 'sub-ana');
+        const mensagem = snsAdapter.publishSnsMessage.mock.calls[0][0];
+        expect(mensagem.organizacao).toBe(ORG);
+        expect(mensagem.territorio).toEqual({pais: 'BR', regiao: 'BR13', municipio: 'BR1302603'});
+        expect(mensagem.dados_recebimento.usuario).toEqual({id: 'sub-ana', nome: 'ana', email: 'a@b.c'});
     });
 
-    test('Deve tratar evento invalido', async () => {
-        const event = {
-            body: 'invalidBody',
-            requestContext: {
-                authorizer: {
-                    claims: {
-                        'sub': '123',
-                        'email': 'test@example.com',
-                        'cognito:user': 'Test User',
-                        'cognito:groups': ['user-group'],
-                    },
-                },
-            },
-        };
-        const validationResult = {
-            valid: false,
-            errors: ['error1', 'error2'],
-        };
-        validadorJsonSchema.mockImplementation(() => validationResult);
+    test('F-ORG-001: conta sem grupo nenhum no Cognito, mas membro, envia de Honduras', async () => {
+        const result = await enviar({organizacao: ORG, pais: 'HN', municipio_codigo: 'HN0101', regiao_codigo: 'HN01'});
+        expect(result.statusCode).toBe(200);
+    });
 
-        const result = await handler(event, mockContext);
+    test('quem não é membro: 403 e não publica', async () => {
+        obterMembro.mockResolvedValue(null);
+        const result = await enviar({organizacao: ORG, municipio_ibge: 1302603});
+        expect(result.statusCode).toBe(403);
+        expect(snsAdapter.publishSnsMessage).not.toHaveBeenCalled();
+    });
 
+    test('corpo inválido no schema: 400 com os erros', async () => {
+        validadorJsonSchema.mockImplementation(() => ({valid: false, errors: ['e1']}));
+        const result = await enviar('invalidBody');
         expect(result.statusCode).toBe(400);
-        expect(validadorJsonSchema).toHaveBeenCalledWith(event.body, validadorJsonSchema.schemaLiraa);
-        expect(result.body).toEqual(
-            JSON.stringify({
-                type: 'https://httpstatuses.com/400',
-                title: 'Erro de validação',
-                status: 400,
-                detail: validationResult.errors,
-            }),
-        );
+        expect(JSON.parse(result.body).detail).toEqual(['e1']);
         expect(snsAdapter.publishSnsMessage).not.toHaveBeenCalled();
     });
 
-    test('Deve tratar falha na posta do evento SNS', async () => {
-        const event = {
-            body: '{"foo": "bar"}',
-            requestContext: {
-                authorizer: {
-                    claims: {
-                        'sub': '123',
-                        'email': 'test@example.com',
-                        'cognito:user': 'Test User',
-                        'cognito:groups': ['user-group'],
-                    },
-                },
-            },
-        };
-        validadorJsonSchema.mockImplementation(() => ({valid: true}));
+    test('território incoerente ou organização fora do formato: 400', async () => {
+        expect((await enviar({organizacao: ORG, pais: 'HN', municipio_codigo: 'HN0101', regiao_codigo: 'HN02'})).statusCode).toBe(400);
+        obterMembro.mockImplementation(jest.requireActual('./adapters/organizacoes-adapter').obterMembro);
+        expect((await enviar({organizacao: '../x', municipio_ibge: 1302603})).statusCode).toBe(400);
+        expect(snsAdapter.publishSnsMessage).not.toHaveBeenCalled();
+    });
+
+    test('falha ao publicar no SNS: 500', async () => {
         snsAdapter.publishSnsMessage.mockRejectedValue(new Error('SNS publish error'));
-
-        const result = await handler(event, mockContext);
-
-        expect(result.statusCode).toBe(500);
-        expect(validadorJsonSchema).toHaveBeenCalledWith(JSON.parse(event.body), validadorJsonSchema.schemaLiraa);
-        expect(snsAdapter.publishSnsMessage).toHaveBeenCalled();
-    });
-
-    test('Deve tratar unknown error', async () => {
-        const event = {
-            body: 'validBody',
-            requestContext: {
-                authorizer: {
-                    claims: {
-                        'sub': '123',
-                        'email': 'test@example.com',
-                        'cognito:user': 'Test User',
-                        'cognito:groups': ['user-group'],
-                    },
-                },
-            },
-        };
-        const unknownError = new Error('Unknown error');
-        validadorJsonSchema.mockImplementation(() => {
-            throw unknownError;
-        });
-
-        const result = await handler(event, mockContext);
-
-        expect(result.statusCode).toBe(500);
-        expect(validadorJsonSchema).toHaveBeenCalledWith(event.body, validadorJsonSchema.schemaLiraa);
-        expect(result.body).toEqual(
-            JSON.stringify({
-                type: 'https://httpstatuses.com/500',
-                title: 'Erro interno',
-                status: 500,
-                detail: unknownError,
-            }),
-        );
-        expect(snsAdapter.publishSnsMessage).not.toHaveBeenCalled();
+        expect((await enviar({organizacao: ORG, municipio_ibge: 1302603})).statusCode).toBe(500);
     });
 });

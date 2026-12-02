@@ -10,6 +10,8 @@ function prepararResumo(documento) {
     const dashboard = {
         municipio_uf: documento.registro.municipio_uf,
         municipio_ibge: documento.registro.municipio_ibge,
+        municipio_codigo: documento.territorio?.municipio,
+        pais: documento.territorio?.pais ?? 'BR',
         municipio_nome: documento.registro.municipio_nome,
         periodo_inicio: new Date(documento.registro.periodo_inicio).toISOString(),
         periodo_fim: new Date(documento.registro.periodo_fim).toISOString(),

@@ -1,22 +1,41 @@
 'use strict';
+/**
+ * API de gestão (ADR-0018): organizações, membros, convites, painel de envios e exclusão de conta.
+ * Uma Lambda para todas as rotas; a rota vem de `event.resource` e `event.httpMethod`.
+ * Permissões por papel na organização: spec organizacoes (F-ORG-001 a F-ORG-006) no liraa-docs.
+ */
 const {
     listarLevantamentos,
     deletarLevantamento,
     anonimizarEnviosDoUsuario,
-    ErroRequisicao,
+    chavesDoId,
 } = require('./adapters/database-adapter');
+const orgs = require('./adapters/organizacoes-adapter');
 const {excluirUsuario} = require('./adapters/cognito-adapter');
+const {ErroHttp, ErroProibido, ErroRequisicao, ErroConflito} = require('./erros');
+const {regiaoDaUF, municipioDoIBGE} = require('./territorio');
 
-// Filtro e opções da listagem (F-API-002): UF, município, período, ordem pela data de início
-// (decrescente por padrão), limite e cursor da página anterior.
+// Filtro e opções da listagem (F-API-002, F-ORG-005): organização, território (país, região ou
+// município; `municipio_uf` e `municipio_ibge` como atalhos do Brasil), período, ordem pela data
+// de início (decrescente por padrão), limite e cursor da página anterior.
 const extrairFilterOptions = (event) => {
     const q = event.queryStringParameters || {};
     const filter = {};
-    if (q.municipio_uf) {
-        filter.municipio_uf = q.municipio_uf;
+    if (q.org) {
+        filter.org = String(q.org);
     }
-    if (q.municipio_ibge) {
-        filter.municipio_ibge = parseInt(q.municipio_ibge);
+    if (q.pais) {
+        filter.pais = String(q.pais).toUpperCase();
+    }
+    if (q.regiao) {
+        filter.regiao = String(q.regiao).toUpperCase();
+    } else if (q.municipio_uf) {
+        filter.regiao = regiaoDaUF(q.municipio_uf);
+    }
+    if (q.municipio) {
+        filter.municipio = String(q.municipio).toUpperCase();
+    } else if (q.municipio_ibge) {
+        filter.municipio = municipioDoIBGE(q.municipio_ibge);
     }
     if (q.periodo_inicio) {
         filter.periodo_inicio = q.periodo_inicio;
@@ -41,56 +60,164 @@ const resposta = (statusCode, corpo) => ({
     body: JSON.stringify(corpo),
 });
 
+const corpo = (event) => {
+    try {
+        return JSON.parse(event.body || '{}');
+    } catch (e) {
+        throw new ErroRequisicao('Corpo da requisição não é JSON');
+    }
+};
+
+/**
+ * Quem está logado, pelas claims do Cognito.
+ * @param {object} claims claims do autorizador
+ * @return {{id: string, nome: string, email: string, username: string}} usuário
+ */
+function usuarioDoToken(claims) {
+    const email = claims.email ?? '';
+    return {
+        id: claims.sub,
+        nome: claims.name || email.split('@')[0] || claims['cognito:username'],
+        email,
+        username: claims['cognito:username'],
+    };
+}
+
+/**
+ * O membro, se tiver um dos papéis; senão, 403.
+ * @param {string} org id da organização
+ * @param {string} sub quem pede
+ * @param {string[]} papeis papéis aceitos
+ * @return {Promise<object>} o membro
+ */
+async function exigirPapel(org, sub, papeis) {
+    const membro = await orgs.obterMembro(org, sub);
+    if (!membro || !papeis.includes(membro.papel)) {
+        throw new ErroProibido('Você não tem permissão para isso nesta organização');
+    }
+    return membro;
+}
+
+const DONO = ['dono'];
+const GESTAO = ['dono', 'gestor'];
+
+const rotas = {
+    // F-ORG-001 e F-ORG-002
+    'GET /organizacoes': async ({usuario}) => resposta(200, {organizacoes: await orgs.listarDoUsuario(usuario.id)}),
+    'POST /organizacoes': async ({usuario, event}) => resposta(201, await orgs.criarOrganizacao(corpo(event), usuario)),
+    'GET /organizacoes/{org}': async ({usuario, p}) => {
+        const membro = await exigirPapel(p.org, usuario.id, orgs.PAPEIS);
+        const organizacao = await orgs.obterOrganizacao(p.org);
+        const gestao = GESTAO.includes(membro.papel);
+        return resposta(200, {
+            ...organizacao,
+            papel: membro.papel,
+            membros: gestao ? await orgs.listarMembros(p.org) : undefined,
+            convites: gestao ? await orgs.listarConvites(p.org) : undefined,
+        });
+    },
+    'PATCH /organizacoes/{org}': async ({usuario, p, event}) => {
+        await exigirPapel(p.org, usuario.id, DONO);
+        return resposta(200, await orgs.renomearOrganizacao(p.org, corpo(event).nome));
+    },
+    'DELETE /organizacoes/{org}': async ({usuario, p}) => {
+        await exigirPapel(p.org, usuario.id, DONO);
+        return resposta(200, {apagados: await orgs.apagarOrganizacao(p.org)});
+    },
+    // F-ORG-004: só o dono muda papéis
+    'PUT /organizacoes/{org}/membros/{sub}': async ({usuario, p, event}) => {
+        await exigirPapel(p.org, usuario.id, DONO);
+        return resposta(200, await orgs.definirPapel(p.org, p.sub, corpo(event).papel));
+    },
+    // F-ORG-004: o dono remove qualquer um; o gestor, agentes; qualquer um sai
+    'DELETE /organizacoes/{org}/membros/{sub}': async ({usuario, p}) => {
+        if (p.sub !== usuario.id) {
+            const quem = await exigirPapel(p.org, usuario.id, GESTAO);
+            const alvo = await orgs.obterMembro(p.org, p.sub);
+            if (quem.papel === 'gestor' && alvo && alvo.papel !== 'agente') {
+                throw new ErroProibido('Gestores só removem agentes');
+            }
+        }
+        await orgs.removerMembro(p.org, p.sub);
+        return resposta(204, {});
+    },
+    // F-ORG-003
+    'GET /organizacoes/{org}/convites': async ({usuario, p}) => {
+        await exigirPapel(p.org, usuario.id, GESTAO);
+        return resposta(200, {convites: await orgs.listarConvites(p.org)});
+    },
+    'POST /organizacoes/{org}/convites': async ({usuario, p, event}) => {
+        const quem = await exigirPapel(p.org, usuario.id, GESTAO);
+        const {papel} = corpo(event);
+        if (quem.papel === 'gestor' && papel === 'dono') {
+            throw new ErroRequisicao('Gestores convidam só gestores e agentes');
+        }
+        return resposta(201, await orgs.criarConvite(p.org, papel, usuario.id));
+    },
+    'DELETE /organizacoes/{org}/convites/{codigo}': async ({usuario, p}) => {
+        await exigirPapel(p.org, usuario.id, GESTAO);
+        await orgs.revogarConvite(p.org, p.codigo);
+        return resposta(204, {});
+    },
+    'GET /convites/{codigo}': async ({p}) => resposta(200, await orgs.obterConvite(p.codigo)),
+    'POST /convites/{codigo}': async ({usuario, p}) => resposta(200, await orgs.aceitarConvite(p.codigo, usuario)),
+
+    // F-API-002 e F-ORG-005: painel de envios da organização (dono e gestor)
+    'GET /liraa': async ({usuario, event}) => {
+        const {filter, options} = extrairFilterOptions(event);
+        orgs.validarIdOrganizacao(filter.org);
+        await exigirPapel(filter.org, usuario.id, GESTAO);
+        if (!filter.pais && !filter.regiao && !filter.municipio) {
+            throw new ErroRequisicao('Informe pais, regiao ou municipio');
+        }
+        const levantamentos = await listarLevantamentos(filter, options);
+        return resposta(200, {results: levantamentos.data, limit: options.limit, cursor: levantamentos.cursor});
+    },
+    'DELETE /liraa/{id}': async ({usuario, p}) => {
+        const {org} = chavesDoId(p.id);
+        await exigirPapel(org, usuario.id, GESTAO);
+        await deletarLevantamento(p.id);
+        return resposta(204, {});
+    },
+
+    // Exclusão da própria conta (F-CONTA-001, F-ORG-006): o id vem do token, nunca do pedido. Quem
+    // é o único dono de alguma organização precisa resolver isso antes. Depois: sai das
+    // organizações, anonimiza os envios e, por último, apaga o login (uma falha no meio pode ser
+    // repetida sem deixar dado pessoal para trás).
+    'DELETE /conta': async ({usuario}) => {
+        const unicas = await orgs.organizacoesComoUnicoDono(usuario.id);
+        if (unicas.length) {
+            throw new ErroConflito('Você é o único dono destas organizações', {organizacoes: unicas});
+        }
+        await orgs.sairDeTodas(usuario.id);
+        const anonimizados = await anonimizarEnviosDoUsuario(usuario.id);
+        await excluirUsuario(usuario.username);
+        return resposta(200, {anonimizados});
+    },
+};
+
 const handler = async (event, context) => {
     try {
-        console.log('Evento recebido: ', event);
-        const {sub} = event.requestContext.authorizer.claims;
-        const name = event.requestContext.authorizer.claims['cognito:username'];
-        console.log(`Usuário: ${sub} (${name})`);
-        const groups = event.requestContext.authorizer.claims['cognito:groups'];
-        console.log(`Grupos: ${groups}`);
-
-        // Exclusão da própria conta (F-CONTA-001): qualquer usuário logado, só sobre si mesmo (o id
-        // vem do token, nunca do pedido). Primeiro anonimiza os envios; depois apaga o login, para
-        // uma falha no meio poder ser repetida sem deixar dado pessoal para trás.
-        if (event.resource === '/conta' && event.httpMethod === 'DELETE') {
-            const anonimizados = await anonimizarEnviosDoUsuario(sub);
-            await excluirUsuario(name);
-            return resposta(200, {anonimizados});
+        const usuario = usuarioDoToken(event.requestContext.authorizer.claims);
+        const rota = `${event.httpMethod} ${event.resource}`;
+        console.log(`Rota ${rota}; usuário ${usuario.id}`);
+        const acao = rotas[rota];
+        if (!acao) {
+            return resposta(404, {type: 'https://httpstatuses.com/404', title: 'Rota não encontrada', status: 404});
         }
-
-        if (!groups || !groups.includes('admin-group')) {
-            return resposta(403, {
-                type: 'https://httpstatuses.com/403',
-                title: 'Acesso negado',
-                status: 403,
-                detail: 'Usuário não autorizado',
-            });
-        }
-
-        if (event.httpMethod === 'DELETE') {
-            await deletarLevantamento(event.pathParameters.id);
-            return resposta(204, {});
-        }
-
-        const {filter, options} = extrairFilterOptions(event);
-        const levantamentos = await listarLevantamentos(filter, options);
-
-        return resposta(200, {
-            results: levantamentos.data,
-            limit: options.limit,
-            cursor: levantamentos.cursor,
-        });
+        return await acao({usuario, event, p: event.pathParameters || {}});
     } catch (error) {
-        console.error(`error: ${error}`);
-        if (error instanceof ErroRequisicao) {
-            return resposta(400, {
-                type: 'https://httpstatuses.com/400',
-                title: 'Requisição inválida',
-                status: 400,
+        if (error instanceof ErroHttp) {
+            console.log(`${error.statusCode}: ${error.message}`);
+            return resposta(error.statusCode, {
+                type: `https://httpstatuses.com/${error.statusCode}`,
+                title: error.titulo,
+                status: error.statusCode,
                 detail: error.message,
+                ...error.extra,
             });
         }
+        console.error(`error: ${error}`);
         return resposta(500, {
             type: 'https://httpstatuses.com/500',
             title: 'Erro interno',
@@ -100,4 +227,4 @@ const handler = async (event, context) => {
     }
 };
 
-module.exports = {handler, extrairFilterOptions};
+module.exports = {handler, extrairFilterOptions, usuarioDoToken};

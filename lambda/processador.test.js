@@ -105,6 +105,7 @@ describe('handler', () => {
         expect(inserirDocumento).toHaveBeenCalledWith({...mensagemJson, resumo: {
             "municipio_uf": "AM",
             "municipio_ibge": "1302603",
+            "pais": "BR",
             "municipio_nome": "Manaus",
             "periodo_inicio": "2024-01-01T00:00:00.000Z",
             "periodo_fim": "2024-01-30T00:00:00.000Z",

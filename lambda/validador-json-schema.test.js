@@ -99,6 +99,7 @@ describe('validadorJsonSchema', () => {
             ib_albopictus: 50,
             iip_aegypti: 75,
             iip_albopictus: 25,
+            organizacao: 'orgaaaa1',
             municipio_ibge: '1234567',
             municipio_nome: 'Exemplo',
             municipio_uf: 'SP',
@@ -146,9 +147,9 @@ describe('validadorJsonSchema', () => {
             {
                 instancePath: '',
                 keyword: 'required',
-                message: 'deve ter a propriedade obrigatória municipio_ibge',
+                message: 'deve ter a propriedade obrigatória organizacao',
                 params: {
-                    missingProperty: 'municipio_ibge',
+                    missingProperty: 'organizacao',
                 },
                 schemaPath: '#/required',
             },

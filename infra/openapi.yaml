@@ -109,15 +109,39 @@ paths:
         get:
             summary: Recupera os dados do LIRAa
             parameters:
+                - name: org
+                  in: query
+                  description: Id da organização; só dono e gestor dela veem os envios (ADR-0018)
+                  required: true
+                  schema:
+                    type: string
+                - name: pais
+                  in: query
+                  description: País (sigla ISO, ex. BR, HN)
+                  required: false
+                  schema:
+                    type: string
+                - name: regiao
+                  in: query
+                  description: Código de território da região (ex. BR13, HN08)
+                  required: false
+                  schema:
+                    type: string
+                - name: municipio
+                  in: query
+                  description: Código de território do município (ex. BR1302603, HN0801)
+                  required: false
+                  schema:
+                    type: string
                 - name: municipio_uf
                   in: query
-                  description: UF do estado no qual o LIRAa foi executado
+                  description: Atalho do Brasil para regiao (UF do estado no qual o LIRAa foi executado)
                   required: false
                   schema:
                     type: string
                 - name: municipio_ibge
                   in: query
-                  description: Código IBGE do município que foi executado o LIRAa
+                  description: Atalho do Brasil para municipio (código IBGE do município)
                   required: false
                   schema:
                     type: string
@@ -358,6 +382,469 @@ paths:
                         responseTemplates:
                             application/json: |
                                 {}
+    /organizacoes:
+        options:
+            summary: CORS support
+            responses:
+                "200":
+                    description: Default response for CORS method
+                    headers:
+                        Access-Control-Allow-Headers:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Methods:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Origin:
+                            schema:
+                                type: string
+                    content: {}
+            x-amazon-apigateway-integration:
+                type: mock
+                requestTemplates:
+                    application/json: |
+                        {
+                            "statusCode" : 200
+                        }
+                responses:
+                    default:
+                        statusCode: "200"
+                        responseParameters:
+                            method.response.header.Access-Control-Allow-Headers: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+                            method.response.header.Access-Control-Allow-Methods: "'*'"
+                            method.response.header.Access-Control-Allow-Origin: "'*'"
+                        responseTemplates:
+                            application/json: |
+                                {}
+        get:
+            summary: Organizações de quem está logado (F-ORG-002)
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+        post:
+            summary: Cria uma organização; quem cria vira dono (F-ORG-001)
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+    /organizacoes/{org}:
+        options:
+            summary: CORS support
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: Default response for CORS method
+                    headers:
+                        Access-Control-Allow-Headers:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Methods:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Origin:
+                            schema:
+                                type: string
+                    content: {}
+            x-amazon-apigateway-integration:
+                type: mock
+                requestTemplates:
+                    application/json: |
+                        {
+                            "statusCode" : 200
+                        }
+                responses:
+                    default:
+                        statusCode: "200"
+                        responseParameters:
+                            method.response.header.Access-Control-Allow-Headers: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+                            method.response.header.Access-Control-Allow-Methods: "'*'"
+                            method.response.header.Access-Control-Allow-Origin: "'*'"
+                        responseTemplates:
+                            application/json: |
+                                {}
+        get:
+            summary: Organização, com membros e convites para dono e gestor
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+        patch:
+            summary: Renomeia a organização (dono)
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+        delete:
+            summary: Apaga a organização e os envios dela (dono)
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+    /organizacoes/{org}/membros/{sub}:
+        options:
+            summary: CORS support
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: sub
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: Default response for CORS method
+                    headers:
+                        Access-Control-Allow-Headers:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Methods:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Origin:
+                            schema:
+                                type: string
+                    content: {}
+            x-amazon-apigateway-integration:
+                type: mock
+                requestTemplates:
+                    application/json: |
+                        {
+                            "statusCode" : 200
+                        }
+                responses:
+                    default:
+                        statusCode: "200"
+                        responseParameters:
+                            method.response.header.Access-Control-Allow-Headers: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+                            method.response.header.Access-Control-Allow-Methods: "'*'"
+                            method.response.header.Access-Control-Allow-Origin: "'*'"
+                        responseTemplates:
+                            application/json: |
+                                {}
+        put:
+            summary: Muda o papel de um membro (dono, F-ORG-004)
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: sub
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+        delete:
+            summary: Remove um membro ou sai da organização
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: sub
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+    /organizacoes/{org}/convites:
+        options:
+            summary: CORS support
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: Default response for CORS method
+                    headers:
+                        Access-Control-Allow-Headers:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Methods:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Origin:
+                            schema:
+                                type: string
+                    content: {}
+            x-amazon-apigateway-integration:
+                type: mock
+                requestTemplates:
+                    application/json: |
+                        {
+                            "statusCode" : 200
+                        }
+                responses:
+                    default:
+                        statusCode: "200"
+                        responseParameters:
+                            method.response.header.Access-Control-Allow-Headers: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+                            method.response.header.Access-Control-Allow-Methods: "'*'"
+                            method.response.header.Access-Control-Allow-Origin: "'*'"
+                        responseTemplates:
+                            application/json: |
+                                {}
+        get:
+            summary: Convites válidos (dono e gestor, F-ORG-003)
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+        post:
+            summary: Cria um link de convite com papel e validade
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+    /organizacoes/{org}/convites/{codigo}:
+        options:
+            summary: CORS support
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: codigo
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: Default response for CORS method
+                    headers:
+                        Access-Control-Allow-Headers:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Methods:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Origin:
+                            schema:
+                                type: string
+                    content: {}
+            x-amazon-apigateway-integration:
+                type: mock
+                requestTemplates:
+                    application/json: |
+                        {
+                            "statusCode" : 200
+                        }
+                responses:
+                    default:
+                        statusCode: "200"
+                        responseParameters:
+                            method.response.header.Access-Control-Allow-Headers: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+                            method.response.header.Access-Control-Allow-Methods: "'*'"
+                            method.response.header.Access-Control-Allow-Origin: "'*'"
+                        responseTemplates:
+                            application/json: |
+                                {}
+        delete:
+            summary: Revoga um convite
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: codigo
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+    /convites/{codigo}:
+        options:
+            summary: CORS support
+            parameters:
+                - name: codigo
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: Default response for CORS method
+                    headers:
+                        Access-Control-Allow-Headers:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Methods:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Origin:
+                            schema:
+                                type: string
+                    content: {}
+            x-amazon-apigateway-integration:
+                type: mock
+                requestTemplates:
+                    application/json: |
+                        {
+                            "statusCode" : 200
+                        }
+                responses:
+                    default:
+                        statusCode: "200"
+                        responseParameters:
+                            method.response.header.Access-Control-Allow-Headers: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+                            method.response.header.Access-Control-Allow-Methods: "'*'"
+                            method.response.header.Access-Control-Allow-Origin: "'*'"
+                        responseTemplates:
+                            application/json: |
+                                {}
+        get:
+            summary: Mostra o convite (organização e papel)
+            parameters:
+                - name: codigo
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+        post:
+            summary: Aceita o convite e entra na organização
+            parameters:
+                - name: codigo
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
 components:
     securitySchemes:
         EndpointAuthorizer:
@@ -374,6 +861,18 @@ components:
         LIRAA:
             type: object
             properties:
+                organizacao:
+                    type: string
+                    description: Id da organização que recebe o envio (quem envia precisa ser membro)
+                pais:
+                    type: string
+                    description: Sigla ISO do país; sem ela, Brasil
+                municipio_codigo:
+                    type: string
+                    description: P-code do município (fora do Brasil)
+                regiao_codigo:
+                    type: string
+                    description: P-code da região (fora do Brasil)
                 municipio_uf:
                     type: string
                 municipio_nome:
@@ -421,9 +920,9 @@ components:
                                     quantidade:
                                         type: integer
             required:
+                - organizacao
                 - municipio_uf
                 - municipio_nome
-                - municipio_ibge
                 - periodo_inicio
                 - periodo_fim
                 - dados
