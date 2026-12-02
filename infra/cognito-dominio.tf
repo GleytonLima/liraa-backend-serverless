@@ -26,3 +26,18 @@ output "login_certificado_validacao" {
     }
   ]
 }
+
+# Etapa 2: domínio próprio no Cognito, com o certificado já emitido. O prefixo "liraadev" continua
+# existindo, mas o Cognito passa a anunciar este domínio no openid-configuration. Antes de aplicar:
+# no Google Cloud, o cliente OAuth precisa aceitar https://login.maolabs.com.br/oauth2/idpresponse.
+# Depois: CNAME login -> saída "login_cloudfront" no GoDaddy.
+resource "aws_cognito_user_pool_domain" "login" {
+  domain          = "login.maolabs.com.br"
+  certificate_arn = aws_acm_certificate.login.arn
+  user_pool_id    = aws_cognito_user_pool.example.id
+}
+
+output "login_cloudfront" {
+  description = "Destino do CNAME login.maolabs.com.br no GoDaddy"
+  value       = aws_cognito_user_pool_domain.login.cloudfront_distribution
+}
