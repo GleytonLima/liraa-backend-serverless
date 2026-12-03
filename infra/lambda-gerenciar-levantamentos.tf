@@ -66,5 +66,5 @@ resource "aws_lambda_permission" "lambda_gerenciar_levantamentos" {
 
 resource "aws_cloudwatch_log_group" "lambda_gerenciar_levantamentos" {
   name              = "/aws/lambda/${var.lambda_function_gerenciar_levantamentos_name}"
-  retention_in_days = 3
+  retention_in_days = 30
 }

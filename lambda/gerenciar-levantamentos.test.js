@@ -248,5 +248,19 @@ describe('gerenciar-levantamentos.js', () => {
             expect((await handler(evento('DELETE', '/conta'))).statusCode).toBe(500);
             expect(excluirUsuario).not.toHaveBeenCalled();
         });
+
+        test('F-LOG: o 500 traz o código, não o texto interno; o registro não leva quem pediu', async () => {
+            const saida = [jest.spyOn(console, 'log').mockImplementation(() => {}), jest.spyOn(console, 'error').mockImplementation(() => {})];
+            orgs.organizacoesComoUnicoDono.mockResolvedValue([]);
+            db.anonimizarEnviosDoUsuario.mockRejectedValue(new Error('tabela fora do ar para ana@saude.co'));
+            const r = await handler(evento('DELETE', '/conta'), {awsRequestId: 'req-7'});
+            expect(r.statusCode).toBe(500);
+            expect(corpoDe(r).codigo).toBe('req-7');
+            expect(corpoDe(r).detail).not.toContain('tabela fora do ar');
+            const texto = saida.map((s) => s.mock.calls.flat().join(' ')).join(' ');
+            expect(texto).toContain('"rota":"DELETE /conta"');
+            ['sub-ana', 'ana@saude.co', 'Google_1', '"Ana"'].forEach((dado) => expect(texto).not.toContain(dado));
+            saida.forEach((s) => s.mockRestore());
+        });
     });
 });

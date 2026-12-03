@@ -9,6 +9,8 @@ resource "aws_sqs_queue" "liraa_registros_validados" {
 
 resource "aws_sqs_queue" "liraa_registros_validados_deadletter" {
   name = "liraa-registros-validados-dlq"
+  # 14 dias (o máximo) para dar tempo de reprocessar depois do alerta (infra/alertas.tf)
+  message_retention_seconds = 1209600
 }
 
 resource "aws_sqs_queue_policy" "orders_to_process_subscription" {

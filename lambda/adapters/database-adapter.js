@@ -25,6 +25,7 @@ const {
     ScanCommand,
     UpdateCommand,
 } = require('@aws-sdk/lib-dynamodb');
+const log = require('../registro');
 
 const FIM = '￿';
 const LIMITE_MAXIMO = 100;
@@ -105,7 +106,7 @@ async function atualizarMapa(cliente, envio) {
         if (err.name !== 'ConditionalCheckFailedException') {
             throw err;
         }
-        console.log(`Mapa de ${item.SK} mantém um envio mais recente que ${item.periodo_inicio}`);
+        log.info('mapa.mantido', {municipio: item.SK, periodo: item.periodo_inicio});
     }
 }
 
@@ -134,7 +135,7 @@ async function inserirDocumento(documento) {
     };
 
     await cliente.send(new PutCommand({TableName: tabela(), Item: envio}));
-    console.log(`Envio ${envio._id} gravado`);
+    log.info('envio.gravado', {id: envio._id});
     await atualizarMapa(cliente, envio);
     return envio._id;
 }
@@ -244,7 +245,7 @@ async function listarLevantamentos(filtro = {}, opcoes = {}) {
         const ultimo = pagina[pagina.length - 1];
         cursor = escreverCursor({p: ultimo.p, k: chaveDoItem(ultimo.item, consultas[ultimo.p])});
     }
-    console.log(`${pagina.length} envios recuperados`);
+    log.info('envios.listados', {quantidade: pagina.length});
     return {data: pagina.map(({item}) => semChaves(item)), cursor};
 }
 
@@ -309,7 +310,7 @@ async function anonimizarEnviosDoUsuario(idUsuario) {
         }
         inicio = pagina.LastEvaluatedKey;
     } while (inicio);
-    console.log(`Envios anonimizados: ${anonimizados}`);
+    log.info('envios.anonimizados', {quantidade: anonimizados});
     return anonimizados;
 }
 

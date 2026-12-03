@@ -54,9 +54,13 @@ cd ../infra && terraform plan   # só leitura; apply é feito pelo CI
 - `lambda/processador.js` — grava no DynamoDB
 - `lambda/gerenciar-levantamentos.js` — envios, organizações, convites e conta (permissão por papel
   na organização, ADR-0018)
+- `lambda/registro.js` — registro (log) sem dados pessoais (spec F-LOG em
+  `liraa-docs/specs/funcionalidades/registro-de-erros.md`): use `registro.info`/`registro.erro`,
+  nunca `console.log` com evento, token, claims ou corpo do envio
 - `lambda/territorio.js` — códigos de território (país, região, município) usados nos filtros
 - `lambda/adapters/` — acesso ao DynamoDB (`database-adapter.js`, `organizacoes-adapter.js`), ao
   SNS e ao Cognito (`cognito-adapter.js`, exclusão de conta)
 - `lambda/scripts/migrar-organizacao.js` — migração dos envios antigos para uma organização
-- `infra/*.tf` — API Gateway, Lambdas, SNS, SQS, Cognito, DynamoDB (`dynamodb.tf`)
+- `infra/*.tf` — API Gateway, Lambdas, SNS, SQS, Cognito, DynamoDB (`dynamodb.tf`); alarmes de erro
+  e de DLQ por e-mail em `alertas.tf` (secret `ALERTAS_EMAIL`)
 - `docs/Alvarães-AM.lira` — exemplo real do arquivo do sistema oficial

@@ -65,8 +65,60 @@ describe('validador (POST /liraa)', () => {
         expect(snsAdapter.publishSnsMessage).not.toHaveBeenCalled();
     });
 
-    test('falha ao publicar no SNS: 500', async () => {
+    test('falha ao publicar no SNS: 500 com o código da requisição, sem o texto interno', async () => {
         snsAdapter.publishSnsMessage.mockRejectedValue(new Error('SNS publish error'));
-        expect((await enviar({organizacao: ORG, municipio_ibge: 1302603})).statusCode).toBe(500);
+        const result = await enviar({organizacao: ORG, municipio_ibge: 1302603});
+        expect(result.statusCode).toBe(500);
+        const corpo = JSON.parse(result.body);
+        expect(corpo.codigo).toBe('123');
+        expect(corpo.detail).toContain('123');
+        expect(corpo.detail).not.toContain('SNS publish error');
+    });
+
+    describe('F-LOG: nada pessoal no registro', () => {
+        let saida;
+        const claims = {'sub': 'sub-9f1c2e', 'email': 'ana.souza@exemplo.com', 'cognito:username': 'Google_998877'};
+        const enviarComo = (corpo) => handler({
+            body: JSON.stringify(corpo),
+            headers: {Authorization: 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjMifQ.assinatura'},
+            requestContext: {authorizer: {claims}},
+        }, mockContext);
+        const tudo = () => saida.map((s) => s.mock.calls.flat().join(' ')).join('\n');
+
+        beforeEach(() => {
+            saida = [
+                jest.spyOn(console, 'log').mockImplementation(() => {}),
+                jest.spyOn(console, 'error').mockImplementation(() => {}),
+            ];
+        });
+
+        afterEach(() => saida.forEach((s) => s.mockRestore()));
+
+        const semDadoPessoal = () => {
+            const texto = tudo();
+            ['sub-9f1c2e', 'ana.souza', 'Google_998877', 'eyJ', 'Quarteirão da Ana'].forEach((dado) => expect(texto).not.toContain(dado));
+        };
+
+        test('envio aceito: registra organização e município, não quem enviou nem o corpo', async () => {
+            await enviarComo({organizacao: ORG, municipio_ibge: 1302603, observacao: 'Quarteirão da Ana'});
+            expect(tudo()).toContain('"evento":"envio.aceito"');
+            expect(tudo()).toContain('BR1302603');
+            semDadoPessoal();
+        });
+
+        test('recusa por schema registra só o caminho e a regra', async () => {
+            validadorJsonSchema.mockImplementation(() => ({valid: false, errors: [{instancePath: '/dados/iip', keyword: 'type', params: {}, data: 'Quarteirão da Ana'}]}));
+            await enviarComo({organizacao: ORG, observacao: 'Quarteirão da Ana'});
+            expect(tudo()).toContain('/dados/iip type');
+            semDadoPessoal();
+        });
+
+        test('falha interna: console.error com o código, sem dado pessoal', async () => {
+            snsAdapter.publishSnsMessage.mockRejectedValue(new Error('falhou para ana.souza@exemplo.com'));
+            await enviarComo({organizacao: ORG, municipio_ibge: 1302603, observacao: 'Quarteirão da Ana'});
+            expect(saida[1]).toHaveBeenCalledTimes(1);
+            expect(tudo()).toContain('"codigo":"123"');
+            semDadoPessoal();
+        });
     });
 });

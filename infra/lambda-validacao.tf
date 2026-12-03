@@ -58,5 +58,5 @@ resource "aws_lambda_permission" "lambda_validacao" {
 
 resource "aws_cloudwatch_log_group" "lambda_validador" {
   name              = "/aws/lambda/${var.lambda_function_validacao_name}"
-  retention_in_days = 3
+  retention_in_days = 30
 }

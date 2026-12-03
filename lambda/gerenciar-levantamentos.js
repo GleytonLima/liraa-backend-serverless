@@ -14,6 +14,7 @@ const orgs = require('./adapters/organizacoes-adapter');
 const {excluirUsuario} = require('./adapters/cognito-adapter');
 const {ErroHttp, ErroProibido, ErroRequisicao, ErroConflito} = require('./erros');
 const {regiaoDaUF, municipioDoIBGE} = require('./territorio');
+const registro = require('./registro');
 
 // Filtro e opções da listagem (F-API-002, F-ORG-005): organização, território (país, região ou
 // município; `municipio_uf` e `municipio_ibge` como atalhos do Brasil), período, ordem pela data
@@ -200,15 +201,15 @@ const handler = async (event, context) => {
     try {
         const usuario = usuarioDoToken(event.requestContext.authorizer.claims);
         const rota = `${event.httpMethod} ${event.resource}`;
-        console.log(`Rota ${rota}; usuário ${usuario.id}`);
         const acao = rotas[rota];
+        registro.info('rota', {rota});
         if (!acao) {
             return resposta(404, {type: 'https://httpstatuses.com/404', title: 'Rota não encontrada', status: 404});
         }
         return await acao({usuario, event, p: event.pathParameters || {}});
     } catch (error) {
         if (error instanceof ErroHttp) {
-            console.log(`${error.statusCode}: ${error.message}`);
+            registro.info('rota.recusada', {status: error.statusCode, motivo: error.message});
             return resposta(error.statusCode, {
                 type: `https://httpstatuses.com/${error.statusCode}`,
                 title: error.titulo,
@@ -217,12 +218,15 @@ const handler = async (event, context) => {
                 ...error.extra,
             });
         }
-        console.error(`error: ${error}`);
+        // O texto do erro fica só no registro; o app recebe o código para informar ao suporte.
+        const codigo = context?.awsRequestId;
+        registro.erro('rota.falha', error, {codigo, rota: `${event?.httpMethod} ${event?.resource}`});
         return resposta(500, {
             type: 'https://httpstatuses.com/500',
             title: 'Erro interno',
             status: 500,
-            detail: String(error),
+            detail: `Não foi possível concluir agora. Tente de novo mais tarde. Código: ${codigo}`,
+            codigo,
         });
     }
 };

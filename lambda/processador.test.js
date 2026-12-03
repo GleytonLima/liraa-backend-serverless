@@ -154,4 +154,18 @@ describe('handler', () => {
             }),
         );
     });
+
+    it('F-LOG: falha ao gravar registra o erro limpo e lança de novo sem o texto original (a fila tenta outra vez)', async () => {
+        const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+        inserirDocumento.mockRejectedValueOnce(new Error('falhou para gleytonclima@gmail.com'));
+        const event = {Records: [{body: JSON.stringify(mensagemJson), attributes: {ApproximateReceiveCount: '2'}}]};
+
+        await expect(handler(event, {awsRequestId: 'req-9'})).rejects.toThrow('Falha ao processar o envio (Error). Código: req-9');
+
+        const linha = JSON.parse(err.mock.calls[0][0]);
+        expect(linha).toMatchObject({nivel: 'erro', evento: 'processador.falha', codigo: 'req-9', tentativa: 2});
+        const texto = err.mock.calls.flat().join(' ');
+        ['gleytonclima', 'exampleadminuser', '91472973'].forEach((dado) => expect(texto).not.toContain(dado));
+        err.mockRestore();
+    });
 });

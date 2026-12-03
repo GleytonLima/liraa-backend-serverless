@@ -51,5 +51,5 @@ resource "aws_lambda_function" "lambda_processamento" {
 
 resource "aws_cloudwatch_log_group" "lambda_processador" {
   name              = "/aws/lambda/${var.lambda_function_processamento_name}"
-  retention_in_days = 3
+  retention_in_days = 30
 }

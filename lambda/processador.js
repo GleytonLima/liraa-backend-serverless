@@ -1,6 +1,7 @@
 'use strict';
 
 const {inserirDocumento} = require('./adapters/database-adapter');
+const registro = require('./registro');
 
 // Índices do envio: o app manda dentro de `registro.dados` (schema da validação); envios antigos,
 // fora. Sem isso o resumo do ciclo ficava sem IIP e IB (achado no teste de ponta a ponta).
@@ -25,24 +26,23 @@ function prepararResumo(documento) {
     const classificacoes = documento.registro.dados.classificacoes_estrato_iip_aegypti;
 
     classificacoes.forEach((classificacao) => {
-        const classificacaoNome = classificacao.risco?.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, "");
-        console.log("criadouroNome", classificacaoNome);
+        const classificacaoNome = classificacao.risco?.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
         dashboard[`aegypti_${classificacaoNome}`] = classificacao.quantidade;
     });
 
     const criadouros = documento.registro.dados.criadouros_aegypti;
 
     criadouros.forEach((criadouro) => {
-        const criadouroNome = criadouro.criadouro.sigla.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, "");
-        console.log("criadouroNome", criadouroNome);
+        const criadouroNome = criadouro.criadouro.sigla.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
         dashboard[`criadouros_aegypti_${criadouroNome}`] = criadouro.quantidade;
     });
 
     // Datas como texto ISO: o DynamoDB não guarda objetos Date (F-API-001).
-    //vamos adicionar as coordenadas do municipio no documento que estamos inserindo a partir do arquivo de coordenadas. vamos ainda usar o tipo GeoJSON Object
+    // Coordenadas do município (arquivo municipios-coordenadas.json), como ponto GeoJSON.
     const coordenadas = require('./municipios-coordenadas.json');
-    const municipio = coordenadas.find((municipio) => parseInt(municipio.i) === parseInt(documento.registro.municipio_ibge));
-    if (municipio) {        
+    const ibge = parseInt(documento.registro.municipio_ibge);
+    const municipio = coordenadas.find((m) => parseInt(m.i) === ibge);
+    if (municipio) {
         dashboard.localizacao = {
             type: 'Point',
             coordinates: [municipio.lon, municipio.lat],
@@ -52,16 +52,24 @@ function prepararResumo(documento) {
     return dashboard;
 }
 
+// A mensagem traz nome e e-mail de quem enviou: nunca vai inteira para o registro (F-LOG).
 module.exports.handler = async (event, context) => {
-    console.log('Processador: evento recebido: ', event);
+    const codigo = context?.awsRequestId;
+    try {
+        const {Records} = event;
+        const {body} = Records[0];
+        const mensagemJson = JSON.parse(body);
 
-    const {Records} = event;
-    const {body} = Records[0];
-    const mensagemJson = JSON.parse(body);
+        const resumo = prepararResumo(mensagemJson);
 
-    const resumo = prepararResumo(mensagemJson);
-
-    await inserirDocumento({...mensagemJson, resumo});
+        await inserirDocumento({...mensagemJson, resumo});
+    } catch (erro) {
+        const tentativa = Number(event?.Records?.[0]?.attributes?.ApproximateReceiveCount) || undefined;
+        registro.erro('processador.falha', erro, {codigo, tentativa});
+        // Lança de novo, sem o texto original, para a fila tentar outra vez (e, na 3ª falha, mandar
+        // para a DLQ, que tem alarme). O registro acima já guarda o detalhe limpo.
+        throw new Error(`Falha ao processar o envio (${erro?.name ?? 'erro'}). Código: ${codigo}`);
+    }
 
     return {
         statusCode: 200,

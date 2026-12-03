@@ -9,6 +9,7 @@ const {publishSnsMessage} = require('./adapters/sns-adapter');
 const {obterMembro} = require('./adapters/organizacoes-adapter');
 const {territorioDoRegistro} = require('./territorio');
 const {ErroHttp} = require('./erros');
+const registro = require('./registro');
 
 const resposta = (statusCode, corpo) => ({
     statusCode,
@@ -34,14 +35,17 @@ function converterStringEmObjeto(str) {
 
 exports.handler = async (event, context) => {
     try {
-        console.log('Evento recebido: ', event);
         const {claims} = event.requestContext.authorizer;
         const eventBodyString = event.body;
         const eventBody = converterStringEmObjeto(eventBodyString);
 
         const resultado = validadorJsonSchema(eventBody, validadorJsonSchema.schemaLiraa);
         if (!resultado.valid) {
-            console.error('Erro de validação: ', resultado.errors);
+            // Só onde e qual regra falhou: o valor digitado não vai para o registro.
+            registro.info('envio.recusado', {
+                status: 400,
+                campos: (resultado.errors ?? []).map((e) => `${e?.instancePath || '/'} ${e?.keyword ?? ''}`.trim()),
+            });
             return erroValidacao(resultado.errors);
         }
 
@@ -52,11 +56,13 @@ exports.handler = async (event, context) => {
             membro = await obterMembro(eventBody.organizacao, claims.sub);
         } catch (erro) {
             if (erro instanceof ErroHttp && erro.statusCode === 400) {
+                registro.info('envio.recusado', {status: 400, motivo: erro.message});
                 return erroValidacao(erro.message);
             }
             throw erro;
         }
         if (!membro) {
+            registro.info('envio.recusado', {status: 403, organizacao: eventBody.organizacao});
             return resposta(403, {
                 type: 'https://httpstatuses.com/403',
                 title: 'Acesso negado',
@@ -67,7 +73,11 @@ exports.handler = async (event, context) => {
 
         const {sub, email} = claims;
         const name = claims['cognito:username'];
-        console.log(`Usuário: ${sub} (${name}), organização ${eventBody.organizacao}. Registro: ${eventBodyString}`);
+        registro.info('envio.aceito', {
+            organizacao: eventBody.organizacao,
+            municipio: territorio?.municipio,
+            bytes: eventBodyString.length,
+        });
         const levantamento = {
             registro: JSON.parse(eventBodyString),
             organizacao: eventBody.organizacao,
@@ -90,12 +100,15 @@ exports.handler = async (event, context) => {
 
         return resposta(200, levantamento);
     } catch (error) {
-        console.error(`error: ${error}`);
+        // O texto do erro fica só no registro; quem enviou recebe o código para informar ao suporte.
+        const codigo = context?.awsRequestId;
+        registro.erro('envio.falha', error, {codigo});
         return resposta(500, {
             type: 'https://httpstatuses.com/500',
             title: 'Erro interno',
             status: 500,
-            detail: String(error),
+            detail: `Não foi possível receber o envio agora. Tente de novo mais tarde. Código: ${codigo}`,
+            codigo,
         });
     }
 };
