@@ -3,8 +3,10 @@ resource "aws_cognito_user_pool" "example" {
   auto_verified_attributes   = []
   email_verification_message = "Código de verificação: {####}"
   email_verification_subject = "Verificação de e-mail"
+  # Login só com Google (ADR-0007): ninguém se cadastra com usuário e senha. As contas do Google
+  # continuam sendo criadas no primeiro login.
   admin_create_user_config {
-    allow_admin_create_user_only = false
+    allow_admin_create_user_only = true
   }
   password_policy {
     temporary_password_validity_days = 7
@@ -59,7 +61,7 @@ resource "aws_cognito_user_pool_client" "example" {
     "https://liraa-app.web.app",
     "https://liraa.maolabs.com.br"
   ]
-  supported_identity_providers = ["COGNITO", "Google"]
+  supported_identity_providers = ["Google"]
 
   access_token_validity  = 3600
   id_token_validity      = 60
@@ -72,64 +74,8 @@ resource "aws_cognito_user_pool_client" "example" {
   }
 }
 
-# o código a seguir criar um grupo de usuários
-resource "aws_cognito_user_group" "example" {
-  name         = "user-group"
-  user_pool_id = aws_cognito_user_pool.example.id
-  depends_on   = [aws_cognito_user_pool.example]
-}
-
-resource "aws_cognito_user_group" "admin" {
-  name         = "admin-group"
-  user_pool_id = aws_cognito_user_pool.example.id
-  depends_on   = [aws_cognito_user_pool.example]
-}
-
-resource "aws_cognito_user" "example" {
-  username = "exampleuser"
-  password = "examplepassword"
-  attributes = {
-    email          = "gleytonclima@gmail.com"
-    email_verified = true
-  }
-  user_pool_id = aws_cognito_user_pool.example.id
-  depends_on   = [aws_cognito_user_pool.example]
-}
-
-# o ideal é que o usuário admin seja criado manualmente. aqui é apenas um exemplo
-resource "aws_cognito_user" "admin" {
-  username = "exampleadminuser"
-  password = "exampleadminpassword"
-  attributes = {
-    email          = "gleytonclima@gmail.com"
-    email_verified = true
-  }
-  user_pool_id = aws_cognito_user_pool.example.id
-  depends_on   = [aws_cognito_user_pool.example]
-}
-
-resource "aws_cognito_user_in_group" "example" {
-  username     = aws_cognito_user.example.username
-  group_name   = aws_cognito_user_group.example.name
-  user_pool_id = aws_cognito_user_pool.example.id
-  depends_on = [
-    aws_cognito_user_pool.example,
-    aws_cognito_user_group.example,
-    aws_cognito_user.example
-  ]
-}
-
-resource "aws_cognito_user_in_group" "admin" {
-  username     = aws_cognito_user.admin.username
-  group_name   = aws_cognito_user_group.admin.name
-  user_pool_id = aws_cognito_user_pool.example.id
-  depends_on = [
-    aws_cognito_user_pool.example,
-    aws_cognito_user_group.admin,
-    aws_cognito_user.admin
-  ]
-}
-
+# Grupos e usuários de exemplo removidos: as permissões são por organização (ADR-0018) e o
+# login é só com Google (ADR-0007).
 
 resource "aws_cognito_user_pool_ui_customization" "example" {
   css        = ".label-customizable {font-weight: 400;}"

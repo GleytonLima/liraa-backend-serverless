@@ -49,7 +49,7 @@ cd ../infra && terraform plan   # só leitura; apply é feito pelo CI
 
 - `lambda/validador.js`, `lambda/validador-json-schema.js` — validação do envio
 - `lambda/processador.js` — grava no DynamoDB
-- `lambda/gerenciar-levantamentos.js` — GET/DELETE para `admin-group`
+- `lambda/gerenciar-levantamentos.js` — envios e organizações (permissão por papel na organização, ADR-0018)
 - `lambda/adapters/` — acesso ao DynamoDB e ao SNS
 - `infra/*.tf` — API Gateway, Lambdas, SNS, SQS, Cognito, DynamoDB (`dynamodb.tf`)
 - `docs/Alvarães-AM.lira` — exemplo real do arquivo do sistema oficial
