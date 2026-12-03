@@ -2,7 +2,8 @@
 
 Backend serverless do LIRAa na AWS (us-east-1), provisionado com Terraform: API Gateway com
 autorizador Cognito → Lambda de validação → SNS → SQS → Lambda de processamento → DynamoDB.
-Uma terceira Lambda lista e exclui envios para administradores.
+Uma terceira Lambda (`gerenciar-levantamentos`) lista, exclui e exporta envios e cuida de
+organizações, convites e exclusão de conta, com permissão pelo papel na organização (ADR-0018).
 
 ## Antes de mudar qualquer coisa, leia o liraa-docs
 
@@ -20,9 +21,11 @@ Leia, nesta ordem:
    [ADR-0005](https://github.com/GleytonLima/liraa-docs/blob/main/adr/0005-backend-serverless-na-aws.md)
    (serverless), a
    [ADR-0014](https://github.com/GleytonLima/liraa-docs/blob/main/adr/0014-dynamodb-no-lugar-do-mongodb-atlas.md)
-   (DynamoDB, com o modelo de chaves) e a
+   (DynamoDB; as chaves ganharam o prefixo `ORG#` na ADR-0018), a
    [ADR-0007](https://github.com/GleytonLima/liraa-docs/blob/main/adr/0007-autenticacao-com-cognito.md)
-   (Cognito).
+   (Cognito, login só com Google) e a
+   [ADR-0018](https://github.com/GleytonLima/liraa-docs/blob/main/adr/0018-organizacoes-multi-tenant.md)
+   (organizações).
 
 ## Regras de trabalho
 
@@ -49,7 +52,11 @@ cd ../infra && terraform plan   # só leitura; apply é feito pelo CI
 
 - `lambda/validador.js`, `lambda/validador-json-schema.js` — validação do envio
 - `lambda/processador.js` — grava no DynamoDB
-- `lambda/gerenciar-levantamentos.js` — envios e organizações (permissão por papel na organização, ADR-0018)
-- `lambda/adapters/` — acesso ao DynamoDB e ao SNS
+- `lambda/gerenciar-levantamentos.js` — envios, organizações, convites e conta (permissão por papel
+  na organização, ADR-0018)
+- `lambda/territorio.js` — códigos de território (país, região, município) usados nos filtros
+- `lambda/adapters/` — acesso ao DynamoDB (`database-adapter.js`, `organizacoes-adapter.js`), ao
+  SNS e ao Cognito (`cognito-adapter.js`, exclusão de conta)
+- `lambda/scripts/migrar-organizacao.js` — migração dos envios antigos para uma organização
 - `infra/*.tf` — API Gateway, Lambdas, SNS, SQS, Cognito, DynamoDB (`dynamodb.tf`)
 - `docs/Alvarães-AM.lira` — exemplo real do arquivo do sistema oficial

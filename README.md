@@ -2,7 +2,12 @@
 
 ## Contexto
 
-Este projeto é um backend serverless para o aplicativo LIRAa, que é um aplicativo para coleta de dados do Levantamento Rápido de Índices para Aedes aegypti (LIRAa) e do Índice de Breteau (IB) em municípios brasileiros. O aplicativo foi desenvolvido para fins acadêmicos.
+Este projeto é um backend serverless para o aplicativo LIRAa, que é um aplicativo para coleta de dados do Levantamento Rápido de Índices para Aedes aegypti (LIRAa) e do Índice de Breteau (IB) em municípios do Brasil e de outros países da América Latina. O aplicativo nasceu como trabalho
+acadêmico (TCC).
+
+A documentação (specs, regras de negócio e decisões de arquitetura) fica no
+[liraa-docs](https://gleytonlima.github.io/liraa-docs/). Para trabalhar no código, leia o
+[AGENTS.md](AGENTS.md).
 
 ## Tecnologias
 
@@ -10,14 +15,20 @@ O projeto foi desenvolvido utilizando as seguintes recursos da AWS:
 
 - AWS Lambda
 - AWS API Gateway
-- AWS Cognito
+- AWS Cognito (login só com Google)
 - AWS SNS
 - AWS SQS
 - Amazon DynamoDB (tabela `liraa-levantamentos`, criada pelo Terraform; ver a ADR-0014 no liraa-docs)
 
 ## Testes
 
-Para testar o projeto, é necessário ter o Node.js instalado na máquina. Após clonar o repositório, basta executar o comando `npm install` para instalar as dependências do projeto. Em seguida, acesse a pasta `lambda` e execute o comando `npm run test` para rodar os testes.
+É preciso ter o Node.js 22. As dependências e os testes ficam na pasta `lambda`:
+
+```bash
+cd lambda
+npm ci
+npm test
+```
 
 
 ## Banco local
@@ -53,7 +64,8 @@ export TF_VAR_google_client_id=seu cliente id criado via console do google
 export TF_VAR_google_client_secret=seu cliente secret criado via console do google
 ```
 
- Após isso, acesse a pasta `terraform` e executar o comando `terraform init` para inicializar o terraform. Em seguida, execute o comando `terraform apply` para implantar os recursos na AWS.
+Depois, na pasta `infra`, rode `terraform init` e `terraform apply`. No dia a dia isso não é
+necessário: cada push na `main` (exceto mudanças só em `.md`) faz o deploy pelo GitHub Actions.
 
 
 ## Implantação Automatizada - Github Actions
