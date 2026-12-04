@@ -54,6 +54,7 @@ describe('avisos.js', () => {
             data: {onActionClick: {default: {operation: 'navigateLastFocusedOrOpen', url: '/organizacoes/orgaaaa1'}}},
         })]);
         expect(webpush.setVapidDetails).toHaveBeenCalledWith('https://liraa.maolabs.com.br', 'publica', 'privada');
+        expect(webpush.sendNotification.mock.calls[0][2]).toEqual({TTL: 86400, urgency: 'high'});
     });
 
     test('F-NOT-003: envio novo no idioma de cada aparelho, sem avisar quem enviou', async () => {

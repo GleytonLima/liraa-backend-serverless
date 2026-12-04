@@ -116,7 +116,9 @@ async function avisarMembros({evento, org, tipo, papeis, exceto, texto, url, eti
                 await webpush.sendNotification(
                     {endpoint: inscricao.endpoint, keys: inscricao.chaves},
                     carga(texto(inscricao.idioma), url, etiqueta),
-                    {TTL: 24 * 60 * 60, urgency: 'normal'},
+                    // Urgência alta: com "normal", o Android em modo soneca segura o aviso até o
+                    // aparelho acordar (ele só aparecia ao abrir o app). São poucos avisos por dia.
+                    {TTL: 24 * 60 * 60, urgency: 'high'},
                 );
                 contagem.enviados++;
             } catch (erro) {
