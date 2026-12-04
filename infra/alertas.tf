@@ -21,7 +21,7 @@ locals {
     validador   = aws_cloudwatch_log_group.lambda_validador.name
     processador = aws_cloudwatch_log_group.lambda_processador.name
     gerenciar   = aws_cloudwatch_log_group.lambda_gerenciar_levantamentos.name
-    lembretes   = aws_cloudwatch_log_group.lambda_lembretes.name
+    agendados   = aws_cloudwatch_log_group.lambda_agendados.name
   }
 }
 

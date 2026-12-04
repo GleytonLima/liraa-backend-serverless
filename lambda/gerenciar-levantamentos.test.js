@@ -23,10 +23,13 @@ jest.mock('./adapters/avisos-adapter', () => ({
     salvarInscricao: jest.fn(),
     apagarInscricao: jest.fn(),
     apagarInscricoesDoUsuario: jest.fn(),
-    definirCiclos: jest.fn(),
-    apagarCiclos: jest.fn(),
+    validarAviso: jest.requireActual('./adapters/avisos-adapter').validarAviso,
+    listarAvisos: jest.fn(),
+    agendarAviso: jest.fn(),
+    cancelarAviso: jest.fn(),
+    apagarAvisosDaOrganizacao: jest.fn(),
 }));
-jest.mock('./avisos', () => ({entrada: jest.fn(), semFalhar: (evento, acao) => acao()}));
+jest.mock('./avisos', () => ({entrada: jest.fn(), daOrganizacao: jest.fn(), semFalhar: (evento, acao) => acao()}));
 const avisosAdapter = require('./adapters/avisos-adapter');
 const avisos = require('./avisos');
 
@@ -104,10 +107,9 @@ describe('gerenciar-levantamentos.js', () => {
             comoPapel('dono');
             orgs.renomearOrganizacao.mockResolvedValue({id: ORG, nome: 'Novo'});
             orgs.apagarOrganizacao.mockResolvedValue(7);
-            orgs.obterOrganizacao.mockResolvedValue({id: ORG, ciclos: [3]});
             expect((await handler(evento('PATCH', '/organizacoes/{org}', p))).statusCode).toBe(200);
             expect(corpoDe(await handler(evento('DELETE', '/organizacoes/{org}', p)))).toEqual({apagados: 7});
-            expect(avisosAdapter.apagarCiclos).toHaveBeenCalledWith(ORG, [3]);
+            expect(avisosAdapter.apagarAvisosDaOrganizacao).toHaveBeenCalledWith(ORG);
         });
     });
 
@@ -152,7 +154,7 @@ describe('gerenciar-levantamentos.js', () => {
         });
     });
 
-    describe('F-NOT-001 e F-NOT-004: avisos e meses de ciclo', () => {
+    describe('F-NOT-001 e F-NOT-004: avisos', () => {
         test('qualquer pessoa logada grava e apaga a inscrição do próprio aparelho', async () => {
             avisosAdapter.salvarInscricao.mockResolvedValue({envios: true});
             const corpo = {inscricao: {endpoint: 'https://push/1', keys: {}}, envios: true};
@@ -162,14 +164,48 @@ describe('gerenciar-levantamentos.js', () => {
             expect(avisosAdapter.apagarInscricao).toHaveBeenCalledWith('sub-ana', 'https://push/1');
         });
 
-        test('meses de ciclo: dono e gestor; agente recebe 403', async () => {
-            const p = {pathParameters: {org: ORG}, body: '{"meses":[1,3]}'};
-            avisosAdapter.definirCiclos.mockResolvedValue([1, 3]);
-            comoPapel('agente');
-            expect((await handler(evento('PUT', '/organizacoes/{org}/ciclos', p))).statusCode).toBe(403);
-            comoPapel('gestor');
-            expect(corpoDe(await handler(evento('PUT', '/organizacoes/{org}/ciclos', p)))).toEqual({ciclos: [1, 3]});
-            expect(avisosAdapter.definirCiclos).toHaveBeenCalledWith(ORG, [1, 3]);
+        describe('avisos da organização (F-NOT-004)', () => {
+            const aviso = {titulo: 'Reunião', mensagem: 'Sexta, 9h, na sede.', papeis: ['agente', 'gestor']};
+            const p = (corpo, extra = {}) => ({pathParameters: {org: ORG, ...extra}, body: JSON.stringify(corpo)});
+
+            test('só dono e gestor: agente recebe 403 em listar, mandar e cancelar', async () => {
+                comoPapel('agente');
+                expect((await handler(evento('GET', '/organizacoes/{org}/avisos', p({})))).statusCode).toBe(403);
+                expect((await handler(evento('POST', '/organizacoes/{org}/avisos', p(aviso)))).statusCode).toBe(403);
+                expect((await handler(evento('DELETE', '/organizacoes/{org}/avisos/{aviso}', p({}, {aviso: 'a1'})))).statusCode).toBe(403);
+                expect(avisos.daOrganizacao).not.toHaveBeenCalled();
+            });
+
+            test('enviar agora: manda e diz a quantos aparelhos chegou; nada fica guardado', async () => {
+                comoPapel('gestor');
+                avisos.daOrganizacao.mockResolvedValue({enviados: 3, falhas: 0, vencidas: 0});
+                const r = await handler(evento('POST', '/organizacoes/{org}/avisos', p(aviso)));
+                expect(r.statusCode).toBe(200);
+                expect(corpoDe(r)).toEqual({enviados: 3});
+                expect(avisos.daOrganizacao).toHaveBeenCalledWith(ORG, expect.objectContaining({titulo: 'Reunião', papeis: ['agente', 'gestor'], id: expect.any(String)}));
+                expect(avisosAdapter.agendarAviso).not.toHaveBeenCalled();
+            });
+
+            test('agendar grava com a data; lista e cancela', async () => {
+                comoPapel('dono');
+                const quando = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+                quando.setUTCMinutes(30, 0, 0);
+                avisosAdapter.agendarAviso.mockResolvedValue({id: 'a1'});
+                avisosAdapter.listarAvisos.mockResolvedValue([{id: 'a1'}]);
+                const r = await handler(evento('POST', '/organizacoes/{org}/avisos', p({...aviso, quando: quando.toISOString(), repeticao: 'semanal'})));
+                expect(r.statusCode).toBe(201);
+                expect(avisosAdapter.agendarAviso).toHaveBeenCalledWith(ORG, expect.objectContaining({quando, repeticao: 'semanal'}), expect.objectContaining({id: 'sub-ana'}));
+                expect(corpoDe(await handler(evento('GET', '/organizacoes/{org}/avisos', p({}))))).toEqual({avisos: [{id: 'a1'}]});
+                expect((await handler(evento('DELETE', '/organizacoes/{org}/avisos/{aviso}', p({}, {aviso: 'a1'})))).statusCode).toBe(204);
+                expect(avisosAdapter.cancelarAviso).toHaveBeenCalledWith(ORG, 'a1');
+                expect(avisos.daOrganizacao).not.toHaveBeenCalled();
+            });
+
+            test('sem título ou sem papel: 400', async () => {
+                comoPapel('dono');
+                expect((await handler(evento('POST', '/organizacoes/{org}/avisos', p({...aviso, titulo: ' '})))).statusCode).toBe(400);
+                expect((await handler(evento('POST', '/organizacoes/{org}/avisos', p({...aviso, papeis: []})))).statusCode).toBe(400);
+            });
         });
     });
 

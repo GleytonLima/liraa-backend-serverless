@@ -1,5 +1,5 @@
 /* eslint-disable max-len */
-/** Inscrições de avisos e meses de ciclo (ADR-0020; F-NOT-001, F-NOT-004, F-NOT-005) contra a tabela em memória. */
+/** Inscrições de avisos e avisos agendados (ADR-0020; F-NOT-001, F-NOT-004, F-NOT-005) contra a tabela em memória. */
 jest.mock('@aws-sdk/client-dynamodb', () => ({DynamoDBClient: jest.fn()}));
 jest.mock('@aws-sdk/lib-dynamodb', () => require('./tabela-em-memoria').mockLibDynamodb());
 
@@ -19,14 +19,14 @@ describe('avisos-adapter', () => {
 
     describe('F-NOT-001: inscrição deste aparelho', () => {
         it('grava as opções e o idioma; cada aparelho é uma inscrição', async () => {
-            expect(await avisos.salvarInscricao(ana.id, {inscricao: inscricao(1), idioma: 'es', envios: true})).toEqual({entradas: false, envios: true, lembretes: false, idioma: 'es'});
-            await avisos.salvarInscricao(ana.id, {inscricao: inscricao(2), lembretes: true});
+            expect(await avisos.salvarInscricao(ana.id, {inscricao: inscricao(1), idioma: 'es', envios: true})).toEqual({entradas: false, envios: true, organizacao: false, idioma: 'es'});
+            await avisos.salvarInscricao(ana.id, {inscricao: inscricao(2), organizacao: true});
 
             const todas = await avisos.inscricoesDe(ana.id);
             expect(todas).toHaveLength(2);
             expect(todas).toEqual(expect.arrayContaining([
                 expect.objectContaining({endpoint: inscricao(1).endpoint, chaves: {p256dh: 'BPchave', auth: 'segredo'}, idioma: 'es', envios: true}),
-                expect.objectContaining({endpoint: inscricao(2).endpoint, idioma: 'pt', lembretes: true}),
+                expect.objectContaining({endpoint: inscricao(2).endpoint, idioma: 'pt', organizacao: true}),
             ]));
         });
 
@@ -56,33 +56,84 @@ describe('avisos-adapter', () => {
 
     it('F-NOT-005: a exclusão de conta apaga as inscrições de todos os aparelhos', async () => {
         await avisos.salvarInscricao(ana.id, {inscricao: inscricao(1), envios: true});
-        await avisos.salvarInscricao(ana.id, {inscricao: inscricao(2), lembretes: true});
+        await avisos.salvarInscricao(ana.id, {inscricao: inscricao(2), organizacao: true});
 
         expect(await avisos.apagarInscricoesDoUsuario(ana.id)).toBe(2);
         expect(await avisos.inscricoesDe(ana.id)).toEqual([]);
     });
 
-    describe('F-NOT-004: meses de ciclo', () => {
-        it('grava no META e no índice por mês; trocar meses tira os antigos', async () => {
-            const org = await orgs.criarOrganizacao({nome: 'SES Manaus'}, ana);
+    describe('F-NOT-004: avisos agendados', () => {
+        const agora = new Date('2026-12-04T12:07:00Z');
+        const base = {titulo: 'Reunião', mensagem: 'Sexta, 9h, na sede.', papeis: ['agente', 'agente', 'gestor']};
 
-            expect(await avisos.definirCiclos(org.id, [10, 1, 3, 3])).toEqual([1, 3, 10]);
-            expect((await orgs.obterOrganizacao(org.id)).ciclos).toEqual([1, 3, 10]);
-            expect(await avisos.organizacoesDoCiclo(3)).toEqual([org.id]);
-
-            await avisos.definirCiclos(org.id, [1, 7]);
-            expect(await avisos.organizacoesDoCiclo(3)).toEqual([]);
-            expect(await avisos.organizacoesDoCiclo(7)).toEqual([org.id]);
-            expect((await orgs.obterOrganizacao(org.id)).nome).toBe('SES Manaus');
-
-            await avisos.apagarCiclos(org.id, [1, 7]);
-            expect(await avisos.organizacoesDoCiclo(1)).toEqual([]);
+        it('horário de 15 em 15 minutos, em UTC', () => {
+            expect(avisos.horario(new Date('2026-12-04T12:07:59.999Z'))).toBe('2026-12-04T12:00Z');
+            expect(avisos.horario(new Date('2026-12-04T12:45:00Z'))).toBe('2026-12-04T12:45Z');
         });
 
-        it('mês fora de 1 a 12 ou organização inexistente: erro', async () => {
-            await expect(avisos.definirCiclos('orgaaaa1', [13])).rejects.toBeInstanceOf(ErroRequisicao);
-            await expect(avisos.definirCiclos('orgaaaa1', 'jan')).rejects.toBeInstanceOf(ErroRequisicao);
-            await expect(avisos.definirCiclos('orgaaaa1', [1])).rejects.toBeInstanceOf(ErroNaoEncontrado);
+        it('confere título, mensagem, papéis, horário e repetição', () => {
+            expect(avisos.validarAviso(base, agora)).toEqual({titulo: 'Reunião', mensagem: 'Sexta, 9h, na sede.', papeis: ['agente', 'gestor'], quando: null, repeticao: 'nao'});
+            const ok = avisos.validarAviso({...base, quando: '2026-12-05T09:15:00Z', repeticao: 'mensal'}, agora);
+            expect(ok.quando.toISOString()).toBe('2026-12-05T09:15:00.000Z');
+            const erros = [
+                {...base, titulo: 'x'.repeat(61)},
+                {...base, mensagem: ''},
+                {...base, papeis: ['chefe']},
+                {...base, quando: '2026-12-05T09:10:00Z'},
+                {...base, quando: '2026-12-04T12:00:00Z'},
+                {...base, quando: '2028-01-01T00:00:00Z'},
+                {...base, repeticao: 'semanal'},
+                {...base, quando: '2026-12-05T09:15:00Z', repeticao: 'diario'},
+            ];
+            for (const dados of erros) {
+                expect(() => avisos.validarAviso(dados, agora)).toThrow(ErroRequisicao);
+            }
+        });
+
+        it('próximo envio: semanal +7 dias; mensal no mesmo dia ou no último do mês', () => {
+            const d = (iso) => new Date(iso);
+            expect(avisos.proximaData(d('2026-12-03T12:00:00Z'), 'semanal', 3).toISOString()).toBe('2026-12-10T12:00:00.000Z');
+            expect(avisos.proximaData(d('2027-03-31T12:00:00Z'), 'mensal', 31).toISOString()).toBe('2027-04-30T12:00:00.000Z');
+            expect(avisos.proximaData(d('2027-04-30T12:00:00Z'), 'mensal', 31).toISOString()).toBe('2027-05-31T12:00:00.000Z');
+            expect(avisos.proximaData(d('2026-12-15T12:00:00Z'), 'mensal', 15).toISOString()).toBe('2027-01-15T12:00:00.000Z');
+            expect(avisos.proximaData(d('2026-12-15T12:00:00Z'), 'nao', 15)).toBeNull();
+        });
+
+        it('agenda, acha pelo horário, avança o que repete e apaga o que não repete', async () => {
+            const org = await orgs.criarOrganizacao({nome: 'SES Manaus'}, ana);
+            const semanal = await avisos.agendarAviso(org.id, avisos.validarAviso({...base, quando: '2027-01-07T12:00:00Z', repeticao: 'semanal'}, agora), ana);
+            const unico = await avisos.agendarAviso(org.id, avisos.validarAviso({...base, titulo: 'Prazo', quando: '2027-01-07T12:00:00Z'}, agora), ana);
+            expect(semanal).toEqual(expect.objectContaining({proximo: '2027-01-07T12:00:00.000Z', dia: 7, criadoPor: {sub: ana.id, nome: 'Ana'}}));
+            expect((await avisos.listarAvisos(org.id)).map((a) => a.titulo).sort()).toEqual(['Prazo', 'Reunião']);
+
+            const doHorario = await avisos.avisosDoHorario('2027-01-07T12:00Z');
+            expect(doHorario.map((a) => a.id).sort()).toEqual([semanal.id, unico.id].sort());
+            for (const aviso of doHorario) {
+                await avisos.avancarAviso(aviso);
+            }
+            expect(await avisos.avisosDoHorario('2027-01-07T12:00Z')).toEqual([]);
+            expect(await avisos.listarAvisos(org.id)).toEqual([expect.objectContaining({id: semanal.id, proximo: '2027-01-14T12:00:00.000Z'})]);
+            expect((await avisos.avisosDoHorario('2027-01-14T12:00Z')).map((a) => a.id)).toEqual([semanal.id]);
+        });
+
+        it('cancelar tira da lista e do horário; excluir a organização apaga todos', async () => {
+            const org = await orgs.criarOrganizacao({nome: 'SES Manaus'}, ana);
+            const um = await avisos.agendarAviso(org.id, avisos.validarAviso({...base, quando: '2027-01-07T12:00:00Z'}, agora), ana);
+            await avisos.agendarAviso(org.id, avisos.validarAviso({...base, quando: '2027-01-08T12:00:00Z'}, agora), ana);
+            await avisos.cancelarAviso(org.id, um.id);
+            expect(await avisos.avisosDoHorario('2027-01-07T12:00Z')).toEqual([]);
+            await expect(avisos.cancelarAviso(org.id, um.id)).rejects.toBeInstanceOf(ErroNaoEncontrado);
+            expect(await avisos.apagarAvisosDaOrganizacao(org.id)).toBe(1);
+            expect(await avisos.avisosDoHorario('2027-01-08T12:00Z')).toEqual([]);
+        });
+
+        it('no máximo 20 agendados por organização', async () => {
+            const org = await orgs.criarOrganizacao({nome: 'SES Manaus'}, ana);
+            const aviso = avisos.validarAviso({...base, quando: '2027-01-07T12:00:00Z'}, agora);
+            for (let i = 0; i < avisos.MAX_AGENDADOS; i++) {
+                await avisos.agendarAviso(org.id, aviso, ana);
+            }
+            await expect(avisos.agendarAviso(org.id, aviso, ana)).rejects.toBeInstanceOf(ErroRequisicao);
         });
     });
 });

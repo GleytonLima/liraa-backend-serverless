@@ -39,11 +39,6 @@ const TEXTOS = {
         es: (p) => [`${p.tipo} recibido`, `${p.municipio}: ${p.tipo} de ${p.mes} recibido. IIP ${p.iip}%.`],
         en: (p) => [`${p.tipo} received`, `${p.municipio}: ${p.tipo} for ${p.mes} received. HII ${p.iip}%.`],
     },
-    lembrete: {
-        pt: (p) => [`Ciclo de ${p.mes} em 7 dias`, `O ciclo de ${p.mes} de ${p.organizacao} começa em 7 dias.`],
-        es: (p) => [`Ciclo de ${p.mes} en 7 días`, `El ciclo de ${p.mes} de ${p.organizacao} empieza en 7 días.`],
-        en: (p) => [`${p.mes} cycle in 7 days`, `The ${p.mes} cycle of ${p.organizacao} starts in 7 days.`],
-    },
 };
 
 /**
@@ -98,9 +93,9 @@ function carga([titulo, corpo], url, etiqueta) {
 /**
  * Manda um aviso aos membros da organização (F-NOT-002 a F-NOT-004).
  * @param {object} o
- * @param {string} o.evento nome para o registro (entrada, envio, lembrete)
+ * @param {string} o.evento nome para o registro (entrada, envio, organizacao)
  * @param {string} o.org id da organização
- * @param {string} o.tipo entradas, envios ou lembretes (a opção que a pessoa ligou)
+ * @param {string} o.tipo entradas, envios ou organizacao (a opção que a pessoa ligou)
  * @param {string[]} o.papeis papéis que recebem
  * @param {string} [o.exceto] sub de quem não recebe (quem fez a ação)
  * @param {function(string): string[]} o.texto título e corpo no idioma
@@ -202,21 +197,20 @@ function envioNovo(envio) {
 }
 
 /**
- * F-NOT-004: o ciclo da organização começa em 7 dias.
- * @param {object} organizacao {id, nome}
- * @param {number} mes de 1 a 12
+ * F-NOT-004: aviso escrito por dono ou gestor, na hora ou agendado. Sai como foi escrito (sem
+ * tradução) e vai também a quem escreveu, se ligou os avisos da organização.
+ * @param {string} org id da organização
+ * @param {object} aviso {id, titulo, mensagem, papeis}
  * @return {Promise<object>} contagens
  */
-const lembrete = (organizacao, mes) => avisarMembros({
-    evento: 'lembrete',
-    org: organizacao.id,
-    tipo: 'lembretes',
-    papeis: orgs.PAPEIS,
-    texto: (idioma) => (TEXTOS.lembrete[idioma] ?? TEXTOS.lembrete.pt)(
-        {mes: nomeDoMes(mes, idioma), organizacao: organizacao.nome},
-    ),
+const daOrganizacao = (org, aviso) => avisarMembros({
+    evento: 'organizacao',
+    org,
+    tipo: 'organizacao',
+    papeis: aviso.papeis,
+    texto: () => [aviso.titulo, aviso.mensagem],
     url: '/levantamentos',
-    etiqueta: `lembrete-${organizacao.id}-${mes}`,
+    etiqueta: `aviso-${aviso.id}`,
 });
 
-module.exports = {entrada, envioNovo, lembrete, semFalhar, nomeDoMes, formatarIip, carga};
+module.exports = {entrada, envioNovo, daOrganizacao, semFalhar, nomeDoMes, formatarIip, carga};

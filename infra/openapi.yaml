@@ -827,7 +827,7 @@ paths:
                 type: aws_proxy
                 httpMethod: POST
                 uri: ${lambda_gerenciar_levantamentos_uri}
-    /organizacoes/{org}/ciclos:
+    /organizacoes/{org}/avisos:
         options:
             summary: CORS support
             parameters:
@@ -867,10 +867,96 @@ paths:
                         responseTemplates:
                             application/json: |
                                 {}
-        put:
-            summary: Grava os meses de ciclo da organização (F-NOT-004, dono e gestor)
+        get:
+            summary: Lista os avisos agendados da organização (F-NOT-004, dono e gestor)
             parameters:
                 - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+        post:
+            summary: Manda agora ou agenda um aviso da organização (F-NOT-004, dono e gestor)
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+            security:
+                - EndpointAuthorizer: []
+            x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: ${lambda_gerenciar_levantamentos_uri}
+    /organizacoes/{org}/avisos/{aviso}:
+        options:
+            summary: CORS support
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: aviso
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: Default response for CORS method
+                    headers:
+                        Access-Control-Allow-Headers:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Methods:
+                            schema:
+                                type: string
+                        Access-Control-Allow-Origin:
+                            schema:
+                                type: string
+                    content: {}
+            x-amazon-apigateway-integration:
+                type: mock
+                requestTemplates:
+                    application/json: |
+                        {
+                            "statusCode" : 200
+                        }
+                responses:
+                    default:
+                        statusCode: "200"
+                        responseParameters:
+                            method.response.header.Access-Control-Allow-Headers: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+                            method.response.header.Access-Control-Allow-Methods: "'*'"
+                            method.response.header.Access-Control-Allow-Origin: "'*'"
+                        responseTemplates:
+                            application/json: |
+                                {}
+        delete:
+            summary: Cancela um aviso agendado (F-NOT-004, dono e gestor)
+            parameters:
+                - name: org
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: aviso
                   in: path
                   required: true
                   schema:

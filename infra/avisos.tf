@@ -16,9 +16,9 @@ variable "vapid_privada" {
   sensitive   = true
 }
 
-variable "lambda_function_lembretes_name" {
-  description = "Lambda diária do lembrete de ciclo (F-NOT-004)"
-  default     = "liraa_lembretes"
+variable "lambda_function_agendados_name" {
+  description = "Lambda dos avisos agendados das organizações, a cada 15 minutos (F-NOT-004)"
+  default     = "liraa_avisos_agendados"
 }
 
 locals {
@@ -28,7 +28,7 @@ locals {
   }
 }
 
-# Quem manda avisos lê membros e inscrições e apaga inscrições vencidas (404/410).
+# Quem manda avisos lê membros, inscrições e avisos agendados e apaga os vencidos e os já enviados.
 data "aws_iam_policy_document" "tabela_levantamentos_avisos" {
   statement {
     effect    = "Allow"
@@ -47,40 +47,45 @@ resource "aws_iam_role_policy_attachment" "processamento_avisos" {
   policy_arn = aws_iam_policy.tabela_levantamentos_avisos.arn
 }
 
-# Lembrete de ciclo: uma vez por dia, às 12h UTC
-data "aws_iam_policy_document" "lambda_lembretes_policy" {
+# Avisos agendados (F-NOT-004): a cada 15 minutos manda os do horário e regrava os que repetem
+data "aws_iam_policy_document" "lambda_agendados_policy" {
   statement {
     effect    = "Allow"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["*"]
   }
+  statement {
+    effect    = "Allow"
+    actions   = ["dynamodb:PutItem"]
+    resources = [aws_dynamodb_table.levantamentos.arn]
+  }
 }
 
-resource "aws_iam_role" "role_lambda_lembretes" {
-  name               = "liraa_role_for_lambda_lembretes"
+resource "aws_iam_role" "role_lambda_agendados" {
+  name               = "liraa_role_for_lambda_agendados"
   assume_role_policy = data.aws_iam_policy_document.assume_role.json
 }
 
-resource "aws_iam_policy" "lambda_lembretes_policy" {
-  name   = "liraa_lambda_lembretes_policy"
-  policy = data.aws_iam_policy_document.lambda_lembretes_policy.json
+resource "aws_iam_policy" "lambda_agendados_policy" {
+  name   = "liraa_lambda_agendados_policy"
+  policy = data.aws_iam_policy_document.lambda_agendados_policy.json
 }
 
-resource "aws_iam_role_policy_attachment" "lambda_lembretes_policy" {
-  role       = aws_iam_role.role_lambda_lembretes.name
-  policy_arn = aws_iam_policy.lambda_lembretes_policy.arn
+resource "aws_iam_role_policy_attachment" "lambda_agendados_policy" {
+  role       = aws_iam_role.role_lambda_agendados.name
+  policy_arn = aws_iam_policy.lambda_agendados_policy.arn
 }
 
-resource "aws_iam_role_policy_attachment" "lembretes_avisos" {
-  role       = aws_iam_role.role_lambda_lembretes.name
+resource "aws_iam_role_policy_attachment" "agendados_avisos" {
+  role       = aws_iam_role.role_lambda_agendados.name
   policy_arn = aws_iam_policy.tabela_levantamentos_avisos.arn
 }
 
-resource "aws_lambda_function" "lambda_lembretes" {
+resource "aws_lambda_function" "lambda_agendados" {
   filename         = "../src/app.zip"
-  function_name    = var.lambda_function_lembretes_name
-  role             = aws_iam_role.role_lambda_lembretes.arn
-  handler          = "lembretes.handler"
+  function_name    = var.lambda_function_agendados_name
+  role             = aws_iam_role.role_lambda_agendados.arn
+  handler          = "agendados.handler"
   memory_size      = 128
   timeout          = 60
   source_code_hash = data.archive_file.app.output_base64sha256
@@ -91,26 +96,26 @@ resource "aws_lambda_function" "lambda_lembretes" {
   }
 }
 
-resource "aws_cloudwatch_log_group" "lambda_lembretes" {
-  name              = "/aws/lambda/${var.lambda_function_lembretes_name}"
+resource "aws_cloudwatch_log_group" "lambda_agendados" {
+  name              = "/aws/lambda/${var.lambda_function_agendados_name}"
   retention_in_days = 30
 }
 
-resource "aws_cloudwatch_event_rule" "lembretes" {
-  name                = "liraa-lembretes-diario"
-  description         = "Lembrete de ciclo (F-NOT-004), todo dia às 12h UTC"
-  schedule_expression = "cron(0 12 * * ? *)"
+resource "aws_cloudwatch_event_rule" "agendados" {
+  name                = "liraa-avisos-agendados"
+  description         = "Avisos agendados das organizações (F-NOT-004), a cada 15 minutos"
+  schedule_expression = "cron(0/15 * * * ? *)"
 }
 
-resource "aws_cloudwatch_event_target" "lembretes" {
-  rule = aws_cloudwatch_event_rule.lembretes.name
-  arn  = aws_lambda_function.lambda_lembretes.arn
+resource "aws_cloudwatch_event_target" "agendados" {
+  rule = aws_cloudwatch_event_rule.agendados.name
+  arn  = aws_lambda_function.lambda_agendados.arn
 }
 
-resource "aws_lambda_permission" "lembretes_eventbridge" {
-  statement_id  = "liraa-lembretes-eventbridge"
+resource "aws_lambda_permission" "agendados_eventbridge" {
+  statement_id  = "liraa-agendados-eventbridge"
   action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.lambda_lembretes.function_name
+  function_name = aws_lambda_function.lambda_agendados.function_name
   principal     = "events.amazonaws.com"
-  source_arn    = aws_cloudwatch_event_rule.lembretes.arn
+  source_arn    = aws_cloudwatch_event_rule.agendados.arn
 }

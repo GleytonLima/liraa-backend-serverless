@@ -82,24 +82,24 @@ describe('avisos.js', () => {
         expect(notificacoes()[0]).toEqual(expect.objectContaining({title: 'LIA recebido', body: 'Manaus: LIA de março de 2026 recebido. IIP 0%.'}));
     });
 
-    test('F-NOT-004: lembrete vai a todos os papéis que ligaram', async () => {
-        avisosAdapter.inscricoesDe.mockImplementation(async (sub) => [inscricao(sub, {lembretes: sub !== 'sub-beto'})]);
+    test('F-NOT-004: aviso da organização vai aos papéis marcados, como foi escrito, inclusive a quem escreveu', async () => {
+        avisosAdapter.inscricoesDe.mockImplementation(async (sub) => [inscricao(sub, {organizacao: sub !== 'sub-beto'}, 'en')]);
 
-        await avisos.lembrete({id: 'orgaaaa1', nome: 'SES Manaus'}, 3);
+        await avisos.daOrganizacao('orgaaaa1', {id: 'a1', titulo: 'Reunião', mensagem: 'Sexta, 9h.', papeis: ['dono', 'agente']});
 
-        expect(notificacoes().map((n) => [n.para, n.body])).toEqual([
-            ['https://push/sub-ana', 'O ciclo de março de SES Manaus começa em 7 dias.'],
-            ['https://push/sub-caio', 'O ciclo de março de SES Manaus começa em 7 dias.'],
+        expect(notificacoes().map((n) => [n.para, n.title, n.body, n.tag])).toEqual([
+            ['https://push/sub-ana', 'Reunião', 'Sexta, 9h.', 'aviso-a1'],
+            ['https://push/sub-caio', 'Reunião', 'Sexta, 9h.', 'aviso-a1'],
         ]);
     });
 
     test('F-NOT-005: inscrição vencida (410) é apagada; outra falha só conta', async () => {
-        avisosAdapter.inscricoesDe.mockImplementation(async (sub) => [inscricao(sub, {lembretes: true})]);
+        avisosAdapter.inscricoesDe.mockImplementation(async (sub) => [inscricao(sub, {organizacao: true})]);
         webpush.sendNotification
             .mockRejectedValueOnce(Object.assign(new Error('Gone'), {statusCode: 410}))
             .mockRejectedValueOnce(Object.assign(new Error('Erro'), {statusCode: 500}));
 
-        const contagem = await avisos.lembrete({id: 'orgaaaa1', nome: 'SES'}, 1);
+        const contagem = await avisos.daOrganizacao('orgaaaa1', {id: 'a1', titulo: 'T', mensagem: 'M', papeis: ['dono', 'gestor', 'agente']});
 
         expect(contagem).toEqual({enviados: 1, falhas: 1, vencidas: 1});
         expect(avisosAdapter.apagarInscricao).toHaveBeenCalledWith('sub-ana', 'https://push/sub-ana');
@@ -111,7 +111,7 @@ describe('avisos.js', () => {
     test('sem chaves VAPID, nada é enviado', async () => {
         delete process.env.VAPID_PRIVADA;
 
-        expect(await avisos.lembrete({id: 'orgaaaa1', nome: 'SES'}, 1)).toEqual({enviados: 0, falhas: 0, vencidas: 0});
+        expect(await avisos.daOrganizacao('orgaaaa1', {id: 'a1', titulo: 'T', mensagem: 'M', papeis: ['dono', 'gestor', 'agente']})).toEqual({enviados: 0, falhas: 0, vencidas: 0});
         expect(orgs.listarMembros).not.toHaveBeenCalled();
     });
 

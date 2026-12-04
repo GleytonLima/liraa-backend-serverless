@@ -14,6 +14,7 @@ const orgs = require('./adapters/organizacoes-adapter');
 const avisosAdapter = require('./adapters/avisos-adapter');
 const avisos = require('./avisos');
 const {excluirUsuario} = require('./adapters/cognito-adapter');
+const {randomBytes} = require('crypto');
 const {ErroHttp, ErroProibido, ErroRequisicao, ErroConflito} = require('./erros');
 const {regiaoDaUF, municipioDoIBGE} = require('./territorio');
 const registro = require('./registro');
@@ -125,8 +126,7 @@ const rotas = {
     },
     'DELETE /organizacoes/{org}': async ({usuario, p}) => {
         await exigirPapel(p.org, usuario.id, DONO);
-        const {ciclos} = (await orgs.obterOrganizacao(p.org)) ?? {};
-        await avisosAdapter.apagarCiclos(p.org, ciclos);
+        await avisosAdapter.apagarAvisosDaOrganizacao(p.org);
         return resposta(200, {apagados: await orgs.apagarOrganizacao(p.org)});
     },
     // F-ORG-004: só o dono muda papéis
@@ -173,10 +173,24 @@ const rotas = {
         }
         return resposta(200, organizacao);
     },
-    // F-NOT-004: meses de ciclo (dono e gestor)
-    'PUT /organizacoes/{org}/ciclos': async ({usuario, p, event}) => {
+    // F-NOT-004: avisos da organização (dono e gestor), na hora ou agendados
+    'GET /organizacoes/{org}/avisos': async ({usuario, p}) => {
         await exigirPapel(p.org, usuario.id, GESTAO);
-        return resposta(200, {ciclos: await avisosAdapter.definirCiclos(p.org, corpo(event).meses)});
+        return resposta(200, {avisos: await avisosAdapter.listarAvisos(p.org)});
+    },
+    'POST /organizacoes/{org}/avisos': async ({usuario, p, event}) => {
+        await exigirPapel(p.org, usuario.id, GESTAO);
+        const aviso = avisosAdapter.validarAviso(corpo(event));
+        if (aviso.quando) {
+            return resposta(201, await avisosAdapter.agendarAviso(p.org, aviso, usuario));
+        }
+        const {enviados} = await avisos.daOrganizacao(p.org, {...aviso, id: randomBytes(6).toString('hex')});
+        return resposta(200, {enviados});
+    },
+    'DELETE /organizacoes/{org}/avisos/{aviso}': async ({usuario, p}) => {
+        await exigirPapel(p.org, usuario.id, GESTAO);
+        await avisosAdapter.cancelarAviso(p.org, p.aviso);
+        return resposta(204, {});
     },
     // F-NOT-001: avisos neste aparelho
     'PUT /avisos': async ({usuario, event}) =>
