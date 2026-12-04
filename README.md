@@ -2,8 +2,10 @@
 
 ## Contexto
 
-Este projeto é um backend serverless para o aplicativo LIRAa, que é um aplicativo para coleta de dados do Levantamento Rápido de Índices para Aedes aegypti (LIRAa) e do Índice de Breteau (IB) em municípios do Brasil e de outros países da América Latina. O aplicativo nasceu como trabalho
-acadêmico (TCC).
+Este projeto é o backend serverless do aplicativo LIRAa, que apoia o Levantamento Rápido de Índices
+para Aedes aegypti (LIRAa) e o Levantamento de Índice Amostral (LIA) em municípios do Brasil, da
+América Latina e de países de língua portuguesa. Ele recebe os envios dos levantamentos e cuida das
+organizações, dos convites e da exclusão de conta. O aplicativo nasceu como trabalho acadêmico (TCC).
 
 A documentação (specs, regras de negócio e decisões de arquitetura) fica no
 [liraa-docs](https://gleytonlima.github.io/liraa-docs/). Para trabalhar no código, leia o
@@ -19,6 +21,8 @@ O projeto foi desenvolvido utilizando as seguintes recursos da AWS:
 - AWS SNS
 - AWS SQS
 - Amazon DynamoDB (tabela `liraa-levantamentos`, criada pelo Terraform; ver a ADR-0014 no liraa-docs)
+- Amazon CloudWatch (logs por 30 dias, sem dados pessoais, e alarmes de erro e de DLQ que avisam por
+  e-mail pelo tópico SNS `liraa-alertas`; ver `infra/alertas.tf`)
 
 ## Testes
 
@@ -62,6 +66,7 @@ As seguintes variáveis de ambiente são necessárias para a implantação:
 export AWS_PROFILE=liraa
 export TF_VAR_google_client_id=seu cliente id criado via console do google
 export TF_VAR_google_client_secret=seu cliente secret criado via console do google
+export TF_VAR_alertas_email=e-mail que recebe os alarmes   # opcional; no CI vem do secret ALERTAS_EMAIL
 ```
 
 Depois, na pasta `infra`, rode `terraform init` e `terraform apply`. No dia a dia isso não é
