@@ -50,10 +50,10 @@ resource "aws_lambda_function" "lambda_gerenciar_levantamentos" {
   runtime = "nodejs22.x"
 
   environment {
-    variables = {
+    variables = merge({
       TABELA_LEVANTAMENTOS = aws_dynamodb_table.levantamentos.name
       USER_POOL_ID         = aws_cognito_user_pool.example.id
-    }
+    }, local.variaveis_avisos)
   }
 }
 

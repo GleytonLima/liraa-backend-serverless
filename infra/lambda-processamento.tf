@@ -43,9 +43,9 @@ resource "aws_lambda_function" "lambda_processamento" {
   runtime = "nodejs22.x"
 
   environment {
-    variables = {
+    variables = merge({
       TABELA_LEVANTAMENTOS = aws_dynamodb_table.levantamentos.name
-    }
+    }, local.variaveis_avisos)
   }
 }
 

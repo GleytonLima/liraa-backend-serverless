@@ -2,6 +2,7 @@
 
 const {inserirDocumento} = require('./adapters/database-adapter');
 const registro = require('./registro');
+const avisos = require('./avisos');
 
 // Índices do envio: o app manda dentro de `registro.dados` (schema da validação); envios antigos,
 // fora. Sem isso o resumo do ciclo ficava sem IIP e IB (achado no teste de ponta a ponta).
@@ -63,6 +64,8 @@ module.exports.handler = async (event, context) => {
         const resumo = prepararResumo(mensagemJson);
 
         await inserirDocumento({...mensagemJson, resumo});
+        // F-NOT-003: aviso a donos e gestores; uma falha aqui não refaz o envio.
+        await avisos.semFalhar('envio', () => avisos.envioNovo(mensagemJson));
     } catch (erro) {
         const tentativa = Number(event?.Records?.[0]?.attributes?.ApproximateReceiveCount) || undefined;
         registro.erro('processador.falha', erro, {codigo, tentativa});

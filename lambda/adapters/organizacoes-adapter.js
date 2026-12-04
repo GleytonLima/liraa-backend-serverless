@@ -324,7 +324,7 @@ async function obterConvite(codigo) {
  * Aceita o convite: vira membro com o papel do convite; quem já é membro fica como está.
  * @param {string} codigo código do convite
  * @param {object} usuario {id, nome, email}
- * @return {Promise<object>} a organização com o papel da pessoa
+ * @return {Promise<object>} a organização com o papel da pessoa e `entrou` (se virou membro agora)
  */
 async function aceitarConvite(codigo, usuario) {
     const convite = await obterConvite(codigo);
@@ -334,7 +334,7 @@ async function aceitarConvite(codigo, usuario) {
         papel = convite.papel;
         await gravarMembro(buildCliente(), convite.org, usuario, papel);
     }
-    return {...(await obterOrganizacao(convite.org)), papel};
+    return {...(await obterOrganizacao(convite.org)), papel, entrou: !atual};
 }
 
 /**

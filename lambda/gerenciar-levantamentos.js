@@ -11,6 +11,8 @@ const {
     chavesDoId,
 } = require('./adapters/database-adapter');
 const orgs = require('./adapters/organizacoes-adapter');
+const avisosAdapter = require('./adapters/avisos-adapter');
+const avisos = require('./avisos');
 const {excluirUsuario} = require('./adapters/cognito-adapter');
 const {ErroHttp, ErroProibido, ErroRequisicao, ErroConflito} = require('./erros');
 const {regiaoDaUF, municipioDoIBGE} = require('./territorio');
@@ -123,6 +125,8 @@ const rotas = {
     },
     'DELETE /organizacoes/{org}': async ({usuario, p}) => {
         await exigirPapel(p.org, usuario.id, DONO);
+        const {ciclos} = (await orgs.obterOrganizacao(p.org)) ?? {};
+        await avisosAdapter.apagarCiclos(p.org, ciclos);
         return resposta(200, {apagados: await orgs.apagarOrganizacao(p.org)});
     },
     // F-ORG-004: só o dono muda papéis
@@ -161,7 +165,26 @@ const rotas = {
         return resposta(204, {});
     },
     'GET /convites/{codigo}': async ({p}) => resposta(200, await orgs.obterConvite(p.codigo)),
-    'POST /convites/{codigo}': async ({usuario, p}) => resposta(200, await orgs.aceitarConvite(p.codigo, usuario)),
+    // F-ORG-003 e F-NOT-002: quem entra gera o aviso para donos e gestores
+    'POST /convites/{codigo}': async ({usuario, p}) => {
+        const {entrou, ...organizacao} = await orgs.aceitarConvite(p.codigo, usuario);
+        if (entrou) {
+            await avisos.semFalhar('entrada', () => avisos.entrada(organizacao, usuario, organizacao.papel));
+        }
+        return resposta(200, organizacao);
+    },
+    // F-NOT-004: meses de ciclo (dono e gestor)
+    'PUT /organizacoes/{org}/ciclos': async ({usuario, p, event}) => {
+        await exigirPapel(p.org, usuario.id, GESTAO);
+        return resposta(200, {ciclos: await avisosAdapter.definirCiclos(p.org, corpo(event).meses)});
+    },
+    // F-NOT-001: avisos neste aparelho
+    'PUT /avisos': async ({usuario, event}) =>
+        resposta(200, await avisosAdapter.salvarInscricao(usuario.id, corpo(event))),
+    'DELETE /avisos': async ({usuario, event}) => {
+        await avisosAdapter.apagarInscricao(usuario.id, corpo(event).endpoint);
+        return resposta(204, {});
+    },
 
     // F-API-002 e F-ORG-005: painel de envios da organização (dono e gestor)
     'GET /liraa': async ({usuario, event}) => {
@@ -192,6 +215,7 @@ const rotas = {
         }
         await orgs.sairDeTodas(usuario.id);
         const anonimizados = await anonimizarEnviosDoUsuario(usuario.id);
+        await avisosAdapter.apagarInscricoesDoUsuario(usuario.id);
         await excluirUsuario(usuario.username);
         return resposta(200, {anonimizados});
     },

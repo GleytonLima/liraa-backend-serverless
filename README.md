@@ -67,6 +67,8 @@ export AWS_PROFILE=liraa
 export TF_VAR_google_client_id=seu cliente id criado via console do google
 export TF_VAR_google_client_secret=seu cliente secret criado via console do google
 export TF_VAR_alertas_email=e-mail que recebe os alarmes   # opcional; no CI vem do secret ALERTAS_EMAIL
+export TF_VAR_vapid_publica=...   # avisos (ADR-0020); no CI vêm dos secrets VAPID_PUBLICA e VAPID_PRIVADA
+export TF_VAR_vapid_privada=...   # sem as duas, nenhum aviso sai (o resto funciona)
 ```
 
 Depois, na pasta `infra`, rode `terraform init` e `terraform apply`. No dia a dia isso não é

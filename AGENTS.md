@@ -51,16 +51,21 @@ cd ../infra && terraform plan   # só leitura; apply é feito pelo CI
 ## Mapa do código
 
 - `lambda/validador.js`, `lambda/validador-json-schema.js` — validação do envio
-- `lambda/processador.js` — grava no DynamoDB
+- `lambda/processador.js` — grava no DynamoDB e avisa dono e gestor do envio novo
+- `lambda/avisos.js` — avisos por Web Push (ADR-0020, spec `notificacoes.md`): textos em pt/es/en,
+  destinatários pelos membros da organização; `semFalhar` impede que um aviso derrube a ação
+- `lambda/lembretes.js` — Lambda diária (EventBridge, 12h UTC) do lembrete de ciclo (F-NOT-004)
 - `lambda/gerenciar-levantamentos.js` — envios, organizações, convites e conta (permissão por papel
   na organização, ADR-0018)
 - `lambda/registro.js` — registro (log) sem dados pessoais (spec F-LOG em
   `liraa-docs/specs/funcionalidades/registro-de-erros.md`): use `registro.info`/`registro.erro`,
   nunca `console.log` com evento, token, claims ou corpo do envio
 - `lambda/territorio.js` — códigos de território (país, região, município) usados nos filtros
-- `lambda/adapters/` — acesso ao DynamoDB (`database-adapter.js`, `organizacoes-adapter.js`), ao
+- `lambda/adapters/` — acesso ao DynamoDB (`database-adapter.js`, `organizacoes-adapter.js`,
+  `avisos-adapter.js` com inscrições e meses de ciclo), ao
   SNS e ao Cognito (`cognito-adapter.js`, exclusão de conta)
 - `lambda/scripts/migrar-organizacao.js` — migração dos envios antigos para uma organização
 - `infra/*.tf` — API Gateway, Lambdas, SNS, SQS, Cognito, DynamoDB (`dynamodb.tf`); alarmes de erro
-  e de DLQ por e-mail em `alertas.tf` (secret `ALERTAS_EMAIL`)
+  e de DLQ por e-mail em `alertas.tf` (secret `ALERTAS_EMAIL`); avisos e lembretes em `avisos.tf`
+  (secrets `VAPID_PUBLICA` e `VAPID_PRIVADA`; trocar a chave invalida as inscrições)
 - `docs/Alvarães-AM.lira` — exemplo real do arquivo do sistema oficial

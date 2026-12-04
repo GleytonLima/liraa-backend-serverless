@@ -19,6 +19,16 @@ jest.mock('./adapters/organizacoes-adapter', () => {
     return mock;
 });
 jest.mock('./adapters/cognito-adapter', () => ({excluirUsuario: jest.fn()}));
+jest.mock('./adapters/avisos-adapter', () => ({
+    salvarInscricao: jest.fn(),
+    apagarInscricao: jest.fn(),
+    apagarInscricoesDoUsuario: jest.fn(),
+    definirCiclos: jest.fn(),
+    apagarCiclos: jest.fn(),
+}));
+jest.mock('./avisos', () => ({entrada: jest.fn(), semFalhar: (evento, acao) => acao()}));
+const avisosAdapter = require('./adapters/avisos-adapter');
+const avisos = require('./avisos');
 
 const ORG = 'orgaaaa1';
 const UUID = '123e4567-e89b-12d3-a456-426614174000';
@@ -94,8 +104,10 @@ describe('gerenciar-levantamentos.js', () => {
             comoPapel('dono');
             orgs.renomearOrganizacao.mockResolvedValue({id: ORG, nome: 'Novo'});
             orgs.apagarOrganizacao.mockResolvedValue(7);
+            orgs.obterOrganizacao.mockResolvedValue({id: ORG, ciclos: [3]});
             expect((await handler(evento('PATCH', '/organizacoes/{org}', p))).statusCode).toBe(200);
             expect(corpoDe(await handler(evento('DELETE', '/organizacoes/{org}', p)))).toEqual({apagados: 7});
+            expect(avisosAdapter.apagarCiclos).toHaveBeenCalledWith(ORG, [3]);
         });
     });
 
@@ -123,11 +135,41 @@ describe('gerenciar-levantamentos.js', () => {
 
         test('ver e aceitar convite: qualquer pessoa logada', async () => {
             orgs.obterConvite.mockResolvedValue({nome: 'SES'});
-            orgs.aceitarConvite.mockResolvedValue({id: ORG, papel: 'agente'});
+            orgs.aceitarConvite.mockResolvedValue({id: ORG, nome: 'SES', papel: 'agente', entrou: true});
             const p = {pathParameters: {codigo: 'abc'}};
             expect(corpoDe(await handler(evento('GET', '/convites/{codigo}', p)))).toEqual({nome: 'SES'});
-            expect(corpoDe(await handler(evento('POST', '/convites/{codigo}', p)))).toEqual({id: ORG, papel: 'agente'});
+            expect(corpoDe(await handler(evento('POST', '/convites/{codigo}', p)))).toEqual({id: ORG, nome: 'SES', papel: 'agente'});
             expect(orgs.aceitarConvite).toHaveBeenCalledWith('abc', expect.objectContaining({id: 'sub-ana'}));
+            // F-NOT-002: quem entrou gera o aviso
+            expect(avisos.entrada).toHaveBeenCalledWith({id: ORG, nome: 'SES', papel: 'agente'}, expect.objectContaining({id: 'sub-ana', nome: 'Ana'}), 'agente');
+        });
+
+        test('F-NOT-002: quem já era membro não gera aviso; falha no aviso não impede a entrada', async () => {
+            const p = {pathParameters: {codigo: 'abc'}};
+            orgs.aceitarConvite.mockResolvedValue({id: ORG, papel: 'gestor', entrou: false});
+            expect((await handler(evento('POST', '/convites/{codigo}', p))).statusCode).toBe(200);
+            expect(avisos.entrada).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('F-NOT-001 e F-NOT-004: avisos e meses de ciclo', () => {
+        test('qualquer pessoa logada grava e apaga a inscrição do próprio aparelho', async () => {
+            avisosAdapter.salvarInscricao.mockResolvedValue({envios: true});
+            const corpo = {inscricao: {endpoint: 'https://push/1', keys: {}}, envios: true};
+            expect(corpoDe(await handler(evento('PUT', '/avisos', {body: JSON.stringify(corpo)})))).toEqual({envios: true});
+            expect(avisosAdapter.salvarInscricao).toHaveBeenCalledWith('sub-ana', corpo);
+            expect((await handler(evento('DELETE', '/avisos', {body: '{"endpoint":"https://push/1"}'}))).statusCode).toBe(204);
+            expect(avisosAdapter.apagarInscricao).toHaveBeenCalledWith('sub-ana', 'https://push/1');
+        });
+
+        test('meses de ciclo: dono e gestor; agente recebe 403', async () => {
+            const p = {pathParameters: {org: ORG}, body: '{"meses":[1,3]}'};
+            avisosAdapter.definirCiclos.mockResolvedValue([1, 3]);
+            comoPapel('agente');
+            expect((await handler(evento('PUT', '/organizacoes/{org}/ciclos', p))).statusCode).toBe(403);
+            comoPapel('gestor');
+            expect(corpoDe(await handler(evento('PUT', '/organizacoes/{org}/ciclos', p)))).toEqual({ciclos: [1, 3]});
+            expect(avisosAdapter.definirCiclos).toHaveBeenCalledWith(ORG, [1, 3]);
         });
     });
 
@@ -224,13 +266,15 @@ describe('gerenciar-levantamentos.js', () => {
                 return 3;
             });
             excluirUsuario.mockImplementation(async () => ordem.push('excluir'));
+            avisosAdapter.apagarInscricoesDoUsuario.mockImplementation(async () => ordem.push('avisos'));
 
             const r = await handler(evento('DELETE', '/conta'));
 
             expect(r.statusCode).toBe(200);
             expect(corpoDe(r)).toEqual({anonimizados: 3});
             expect(excluirUsuario).toHaveBeenCalledWith('Google_1');
-            expect(ordem).toEqual(['sair', 'anonimizar', 'excluir']);
+            expect(avisosAdapter.apagarInscricoesDoUsuario).toHaveBeenCalledWith('sub-ana');
+            expect(ordem).toEqual(['sair', 'anonimizar', 'avisos', 'excluir']);
         });
 
         test('única dona de alguma organização: 409 com os nomes, e nada é apagado', async () => {
