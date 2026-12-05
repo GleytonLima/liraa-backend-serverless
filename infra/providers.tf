@@ -13,6 +13,18 @@ terraform {
     region = "us-east-1"
   }
 }
+
+# A conta da AWS é dividida com outros projetos: a tag Projeto separa o custo do LIRAa no Cost
+# Explorer (ativada como tag de alocação de custo no Billing). Vale para todo recurso que aceita tag.
+provider "aws" {
+  region = "us-east-1"
+
+  default_tags {
+    tags = {
+      Projeto = "liraa"
+    }
+  }
+}
 #}
 /* provider "aws" {
   access_key                  = "test"
