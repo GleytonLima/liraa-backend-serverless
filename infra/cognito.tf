@@ -68,8 +68,8 @@ resource "aws_cognito_user_pool_client" "example" {
     "openid",
     "profile"
   ]
+  # Desenvolvimento (localhost) usa o cliente "liraa-desenvolvimento"
   callback_urls = [
-    "http://localhost:4200",
     "https://liraa-app.web.app",
     "https://liraa.maolabs.com.br"
   ]
