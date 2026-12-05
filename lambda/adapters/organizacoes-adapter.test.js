@@ -84,6 +84,46 @@ describe('organizacoes-adapter', () => {
             const {id} = await orgs.criarOrganizacao({nome: 'Org'}, ana);
             await expect(orgs.criarConvite(id, 'chefe', ana.id)).rejects.toBeInstanceOf(ErroRequisicao);
         });
+
+        it('quem sai deixa de valer os convites que criou; os dos outros continuam', async () => {
+            const {id} = await orgs.criarOrganizacao({nome: 'Org'}, ana);
+            await orgs.aceitarConvite((await orgs.criarConvite(id, 'gestor', ana.id)).codigo, beto);
+            const doBeto = await orgs.criarConvite(id, 'agente', beto.id);
+            const daAna = await orgs.criarConvite(id, 'agente', ana.id);
+
+            await orgs.removerMembro(id, beto.id);
+
+            await expect(orgs.aceitarConvite(doBeto.codigo, caio)).rejects.toBeInstanceOf(ErroNaoEncontrado);
+            const codigos = (await orgs.listarConvites(id)).map((c) => c.codigo);
+            expect(codigos).toContain(daAna.codigo);
+            expect(codigos).not.toContain(doBeto.codigo);
+        });
+
+        it('com papel menor, ficam só os convites que o papel novo poderia criar', async () => {
+            const {id} = await orgs.criarOrganizacao({nome: 'Org'}, ana);
+            await orgs.aceitarConvite((await orgs.criarConvite(id, 'dono', ana.id)).codigo, beto);
+            const dono = await orgs.criarConvite(id, 'dono', beto.id);
+            const gestor = await orgs.criarConvite(id, 'gestor', beto.id);
+            const agente = await orgs.criarConvite(id, 'agente', beto.id);
+
+            await orgs.definirPapel(id, beto.id, 'gestor');
+            await expect(orgs.obterConvite(dono.codigo)).rejects.toBeInstanceOf(ErroNaoEncontrado);
+            expect((await orgs.obterConvite(gestor.codigo)).papel).toBe('gestor');
+
+            await orgs.definirPapel(id, beto.id, 'agente');
+            await expect(orgs.obterConvite(gestor.codigo)).rejects.toBeInstanceOf(ErroNaoEncontrado);
+            await expect(orgs.obterConvite(agente.codigo)).rejects.toBeInstanceOf(ErroNaoEncontrado);
+        });
+
+        it('exclusão de conta também revoga os convites da pessoa', async () => {
+            const {id} = await orgs.criarOrganizacao({nome: 'Org'}, ana);
+            await orgs.aceitarConvite((await orgs.criarConvite(id, 'gestor', ana.id)).codigo, beto);
+            const doBeto = await orgs.criarConvite(id, 'agente', beto.id);
+
+            await orgs.sairDeTodas(beto.id);
+
+            await expect(orgs.obterConvite(doBeto.codigo)).rejects.toBeInstanceOf(ErroNaoEncontrado);
+        });
     });
 
     describe('F-ORG-004: membros e o último dono', () => {

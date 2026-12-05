@@ -123,9 +123,43 @@ async function gravarMembro(cliente, org, usuario, papel, entrouEm = new Date().
     }));
 }
 
+/**
+ * Papéis que cada papel pode convidar (F-ORG-003): o dono, todos; o gestor, gestores e agentes.
+ * @param {string} papel papel de quem convida
+ * @return {string[]} papéis permitidos no convite
+ */
+function papeisQuePodeConvidar(papel) {
+    if (papel === 'dono') {
+        return PAPEIS;
+    }
+    return papel === 'gestor' ? ['gestor', 'agente'] : [];
+}
+
+/**
+ * Revoga os convites criados por `sub` que o papel atual dele não permite mais criar
+ * (sem papel = saiu da organização: revoga todos).
+ * @param {object} cliente DynamoDB
+ * @param {string} org id
+ * @param {string} sub quem criou
+ * @param {string|null} papel papel atual, ou null
+ * @return {Promise<number>} convites revogados
+ */
+async function revogarConvitesDe(cliente, org, sub, papel) {
+    const permitidos = papeisQuePodeConvidar(papel);
+    const convites = (await doPrefixo(cliente, `ORG#${org}`, 'CONVITE#'))
+        .filter((c) => c.criadoPor === sub && !permitidos.includes(c.papel));
+    for (const c of convites) {
+        const codigo = c.SK.substring(8);
+        await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK: `CONVITE#${codigo}`, SK: 'META'}}));
+        await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK: `ORG#${org}`, SK: c.SK}}));
+    }
+    return convites.length;
+}
+
 async function apagarMembro(cliente, org, sub) {
     await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK: `ORG#${org}`, SK: `MEMBRO#${sub}`}}));
     await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK: `USUARIO#${sub}`, SK: `ORG#${org}`}}));
+    await revogarConvitesDe(cliente, org, sub, null);
 }
 
 /**
@@ -213,6 +247,7 @@ async function garantirOutroDono(org, sub) {
 
 /**
  * Muda o papel de um membro; o último dono não pode deixar de ser dono (F-ORG-004).
+ * Convites que o papel novo não poderia criar deixam de valer (F-ORG-003).
  * @param {string} org id
  * @param {string} sub membro
  * @param {string} papel papel novo
@@ -227,12 +262,15 @@ async function definirPapel(org, sub, papel) {
     if (membro.papel === 'dono' && papel !== 'dono') {
         await garantirOutroDono(org, sub);
     }
-    await gravarMembro(buildCliente(), org, {id: sub, nome: membro.nome, email: membro.email}, papel, membro.entrouEm);
+    const cliente = buildCliente();
+    await gravarMembro(cliente, org, {id: sub, nome: membro.nome, email: membro.email}, papel, membro.entrouEm);
+    await revogarConvitesDe(cliente, org, sub, papel);
     return {...membro, papel};
 }
 
 /**
  * Tira alguém da organização (ou a própria pessoa sai); o último dono não sai.
+ * Os convites que a pessoa criou deixam de valer (F-ORG-003).
  * @param {string} org id
  * @param {string} sub membro
  */
