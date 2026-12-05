@@ -109,31 +109,51 @@ async function avisarMembros({evento, org, tipo, papeis, exceto, texto, url, eti
         return contagem;
     }
     const membros = (await orgs.listarMembros(org)).filter((m) => papeis.includes(m.papel) && m.sub !== exceto);
+    const destinos = [];
     for (const membro of membros) {
         const inscricoes = (await avisosAdapter.inscricoesDe(membro.sub)).filter((i) => i[tipo]);
-        for (const inscricao of inscricoes) {
-            try {
-                await webpush.sendNotification(
-                    {endpoint: inscricao.endpoint, keys: inscricao.chaves},
-                    carga(texto(inscricao.idioma), url, etiqueta),
-                    // Urgência alta: com "normal", o Android em modo soneca segura o aviso até o
-                    // aparelho acordar (ele só aparecia ao abrir o app). São poucos avisos por dia.
-                    // Tempo limite: um serviço de push lento não pode segurar os outros avisos.
-                    {TTL: 24 * 60 * 60, urgency: 'high', timeout: 5000},
-                );
-                contagem.enviados++;
-            } catch (erro) {
-                if (erro?.statusCode === 404 || erro?.statusCode === 410) {
-                    await avisosAdapter.apagarInscricao(membro.sub, inscricao.endpoint);
-                    contagem.vencidas++;
-                } else {
-                    contagem.falhas++;
-                }
+        inscricoes.forEach((inscricao) => destinos.push({membro, inscricao}));
+    }
+    await emParalelo(destinos, ENVIOS_SIMULTANEOS, async ({membro, inscricao}) => {
+        try {
+            await webpush.sendNotification(
+                {endpoint: inscricao.endpoint, keys: inscricao.chaves},
+                carga(texto(inscricao.idioma), url, etiqueta),
+                // Urgência alta: com "normal", o Android em modo soneca segura o aviso até o
+                // aparelho acordar (ele só aparecia ao abrir o app). São poucos avisos por dia.
+                // Tempo limite: um serviço de push lento não pode segurar os outros avisos.
+                {TTL: 24 * 60 * 60, urgency: 'high', timeout: 5000},
+            );
+            contagem.enviados++;
+        } catch (erro) {
+            if (erro?.statusCode === 404 || erro?.statusCode === 410) {
+                await avisosAdapter.apagarInscricao(membro.sub, inscricao.endpoint);
+                contagem.vencidas++;
+            } else {
+                contagem.falhas++;
             }
         }
-    }
+    });
     registro.info('avisos.enviados', {aviso: evento, organizacao: org, ...contagem});
     return contagem;
+}
+
+const ENVIOS_SIMULTANEOS = 10;
+
+/**
+ * Roda `acao` para cada item, com no máximo `limite` ao mesmo tempo.
+ * @param {any[]} itens lista
+ * @param {number} limite quantos ao mesmo tempo
+ * @param {function(any): Promise<void>} acao o que fazer com cada item
+ */
+async function emParalelo(itens, limite, acao) {
+    let proximo = 0;
+    const trabalhador = async () => {
+        while (proximo < itens.length) {
+            await acao(itens[proximo++]);
+        }
+    };
+    await Promise.all(Array.from({length: Math.min(limite, itens.length)}, trabalhador));
 }
 
 /**

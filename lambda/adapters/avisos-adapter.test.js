@@ -72,6 +72,19 @@ describe('avisos-adapter', () => {
             await expect(avisos.salvarInscricao(ana.id, {inscricao: {endpoint: 'https://x'}, envios: true})).rejects.toBeInstanceOf(ErroRequisicao);
             await expect(avisos.salvarInscricao(ana.id, {})).rejects.toBeInstanceOf(ErroRequisicao);
         });
+
+        it('aceita só os serviços de push dos navegadores', async () => {
+            const keys = {p256dh: 'a', auth: 'b'};
+            const salvar = (endpoint) => avisos.salvarInscricao(ana.id, {inscricao: {endpoint, keys}, envios: true});
+            for (const ok of ['https://fcm.googleapis.com/fcm/send/a', 'https://updates.push.services.mozilla.com/wpush/v2/a',
+                'https://wns2-bn3p.notify.windows.com/w/?token=a', 'https://web.push.apple.com/a']) {
+                await expect(salvar(ok)).resolves.toEqual(expect.objectContaining({envios: true}));
+            }
+            for (const nao of ['https://exemplo.com/a', 'https://fcm.googleapis.com.exemplo.com/a',
+                'https://fcm.googleapis.com:8443/a', 'https://u@fcm.googleapis.com/a']) {
+                await expect(salvar(nao)).rejects.toBeInstanceOf(ErroRequisicao);
+            }
+        });
     });
 
     it('F-NOT-005: a exclusão de conta apaga as inscrições de todos os aparelhos', async () => {
@@ -134,6 +147,15 @@ describe('avisos-adapter', () => {
             expect(await avisos.avisosDoHorario('2027-01-07T12:00Z')).toEqual([]);
             expect(await avisos.listarAvisos(org.id)).toEqual([expect.objectContaining({id: semanal.id, proximo: '2027-01-14T12:00:00.000Z'})]);
             expect((await avisos.avisosDoHorario('2027-01-14T12:00Z')).map((a) => a.id)).toEqual([semanal.id]);
+        });
+
+        it('exclusão da conta tira o nome de quem criou; o aviso continua', async () => {
+            const org = await orgs.criarOrganizacao({nome: 'SES Manaus'}, ana);
+            await avisos.agendarAviso(org.id, avisos.validarAviso({...base, quando: '2027-01-07T12:00:00Z'}, agora), ana);
+            expect(await avisos.anonimizarAutor(org.id, ana.id)).toBe(1);
+            const [aviso] = await avisos.listarAvisos(org.id);
+            expect(aviso.criadoPor).toEqual({anonimizado: true});
+            expect(aviso.titulo).toBe('Reunião');
         });
 
         it('cancelar tira da lista e do horário; excluir a organização apaga todos', async () => {

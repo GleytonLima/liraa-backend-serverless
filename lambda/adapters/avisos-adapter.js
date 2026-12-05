@@ -43,14 +43,25 @@ const doPrefixo = (cliente, pk, prefixo) => consultarTudo(cliente, {
     ExpressionAttributeValues: {':pk': pk, ':prefixo': prefixo},
 });
 
+// Serviços de push dos navegadores (Chrome/Android, Firefox, Edge, Safari).
+const SERVICOS_DE_PUSH = [/^fcm\.googleapis\.com$/, /^[a-z0-9.-]+\.push\.services\.mozilla\.com$/,
+    /^[a-z0-9.-]+\.notify\.windows\.com$/, /^web\.push\.apple\.com$/];
+
 /**
- * Confere o endpoint do serviço de push: https e de tamanho razoável.
+ * Confere o endpoint: https, de tamanho razoável e de um serviço de push dos navegadores.
  * @param {string} endpoint endereço da inscrição
  * @return {string} o endpoint
  */
 function validarEndpoint(endpoint) {
     const texto = String(endpoint ?? '');
-    if (!/^https:\/\/[^\s]+$/.test(texto) || texto.length > 1000) {
+    let host = '';
+    try {
+        const url = new URL(texto);
+        host = url.protocol === 'https:' && !url.port && !url.username ? url.hostname : '';
+    } catch (e) {
+        host = '';
+    }
+    if (!/^https:\/\/[^\s]+$/.test(texto) || texto.length > 1000 || !SERVICOS_DE_PUSH.some((s) => s.test(host))) {
         throw new ErroRequisicao('Inscrição de avisos inválida');
     }
     return texto;
@@ -256,6 +267,22 @@ async function agendarAviso(org, aviso, autor) {
 }
 
 /**
+ * Tira o nome de quem criou os avisos agendados da organização (exclusão da conta, F-CONTA-001);
+ * os avisos continuam valendo.
+ * @param {string} org id da organização
+ * @param {string} sub quem excluiu a conta
+ * @return {Promise<number>} avisos alterados
+ */
+async function anonimizarAutor(org, sub) {
+    const cliente = buildCliente();
+    const avisos = (await doPrefixo(cliente, `ORG#${org}`, 'AVISO#')).filter((a) => a.criadoPor?.sub === sub);
+    for (const aviso of avisos) {
+        await cliente.send(new PutCommand({TableName: tabela(), Item: {...aviso, criadoPor: {anonimizado: true}}}));
+    }
+    return avisos.length;
+}
+
+/**
  * Cancela um aviso agendado.
  * @param {string} org id da organização
  * @param {string} id id do aviso
@@ -372,6 +399,7 @@ async function avancarAviso(aviso) {
 }
 
 module.exports = {
+    anonimizarAutor,
     TIPOS,
     MAX_AGENDADOS,
     MAX_APARELHOS,
