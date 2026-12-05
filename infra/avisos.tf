@@ -52,7 +52,7 @@ data "aws_iam_policy_document" "lambda_agendados_policy" {
   statement {
     effect    = "Allow"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["*"]
+    resources = ["${aws_cloudwatch_log_group.lambda_agendados.arn}:*"]
   }
   statement {
     effect    = "Allow"

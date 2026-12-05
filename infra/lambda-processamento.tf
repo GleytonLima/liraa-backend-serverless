@@ -5,10 +5,13 @@ data "aws_iam_policy_document" "lambda_processar_policy" {
       "sqs:ReceiveMessage",
       "sqs:DeleteMessage",
       "sqs:GetQueueAttributes",
-      "logs:CreateLogStream",
-      "logs:PutLogEvents",
     ]
-    resources = ["*"]
+    resources = [aws_sqs_queue.liraa_registros_validados.arn]
+  }
+  statement {
+    effect    = "Allow"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.lambda_processador.arn}:*"]
   }
 }
 

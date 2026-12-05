@@ -2,13 +2,14 @@ data "aws_iam_policy_document" "lambda_validador_policy" {
   statement {
     effect = "Allow"
 
-    actions = [
-      "sns:Publish",
-      "logs:CreateLogStream",
-      "logs:PutLogEvents",
-    ]
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.liraa_registros_validados.arn]
+  }
 
-    resources = ["*"]
+  statement {
+    effect    = "Allow"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.lambda_validador.arn}:*"]
   }
 }
 

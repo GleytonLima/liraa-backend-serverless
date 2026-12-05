@@ -2,13 +2,8 @@ data "aws_iam_policy_document" "lambda_gerenciar_levantamentos_policy" {
   statement {
     effect = "Allow"
 
-    actions = [
-      "sns:Publish",
-      "logs:CreateLogStream",
-      "logs:PutLogEvents",
-    ]
-
-    resources = ["*"]
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.lambda_gerenciar_levantamentos.arn}:*"]
   }
 
   # Exclusão da própria conta (F-CONTA-001): apaga o usuário do login
