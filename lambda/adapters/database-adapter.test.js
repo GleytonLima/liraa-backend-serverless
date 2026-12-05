@@ -154,6 +154,14 @@ describe('database-adapter (DynamoDB)', () => {
             expect(Object.keys(r.data[0]).sort()).toEqual(['_id', 'dados_recebimento', 'organizacao', 'registro', 'resumo', 'territorio']);
         });
 
+        it('período: formato AAAA-MM-DD, início até o fim e no máximo 5 anos do calendário', async () => {
+            const filtro = (de, ate) => ({org: ORG, pais: 'BR', periodo_inicio: de, periodo_fim: ate});
+            await expect(listarLevantamentos(filtro('2022-01-01', '2026-12-31'), {})).resolves.toBeDefined();
+            for (const [de, ate] of [['2021-12-31', '2026-01-01'], ['0001-01-01', '9999-12-31'], ['2026-02-01', '2026-01-01'], ['ontem', '2026-12-31'], ['2026-01-01', '2026-1-31']]) {
+                await expect(listarLevantamentos(filtro(de, ate), {})).rejects.toBeInstanceOf(ErroRequisicao);
+            }
+        });
+
         it('sem organização ou sem território é erro da requisição', async () => {
             await expect(listarLevantamentos({pais: 'BR'}, {})).rejects.toBeInstanceOf(ErroRequisicao);
             await expect(listarLevantamentos({org: ORG}, {})).rejects.toBeInstanceOf(ErroRequisicao);

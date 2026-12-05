@@ -48,6 +48,9 @@ function tabela() {
 
 const dia = (valor) => String(valor ?? '').substring(0, 10);
 
+// Maior período de uma consulta de envios, em anos do calendário (F-API-002)
+const MAX_ANOS = 5;
+
 function chavesDoId(id) {
     const formato = /^([a-z0-9]{8})\.([A-Z]{2}[0-9A-Z]*)\.(\d{4}-\d{2}-\d{2})\.([0-9a-f-]{36})$/;
     const partes = formato.exec(String(id ?? ''));
@@ -150,6 +153,13 @@ function consultasDoFiltro(filtro, crescente) {
     const ano = String(new Date().getFullYear());
     const inicio = dia(filtro.periodo_inicio) || `${ano}-01-01`;
     const fim = dia(filtro.periodo_fim) || `${ano}-12-31`;
+    const data = /^\d{4}-\d{2}-\d{2}$/;
+    if (!data.test(inicio) || !data.test(fim) || inicio > fim) {
+        throw new ErroRequisicao('Período inválido (AAAA-MM-DD, início até o fim)');
+    }
+    if (Number(fim.substring(0, 4)) - Number(inicio.substring(0, 4)) >= MAX_ANOS) {
+        throw new ErroRequisicao(`Período de até ${MAX_ANOS} anos`);
+    }
 
     if (filtro.municipio) {
         return [{

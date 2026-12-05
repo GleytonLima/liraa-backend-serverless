@@ -118,7 +118,8 @@ async function avisarMembros({evento, org, tipo, papeis, exceto, texto, url, eti
                     carga(texto(inscricao.idioma), url, etiqueta),
                     // Urgência alta: com "normal", o Android em modo soneca segura o aviso até o
                     // aparelho acordar (ele só aparecia ao abrir o app). São poucos avisos por dia.
-                    {TTL: 24 * 60 * 60, urgency: 'high'},
+                    // Tempo limite: um serviço de push lento não pode segurar os outros avisos.
+                    {TTL: 24 * 60 * 60, urgency: 'high', timeout: 5000},
                 );
                 contagem.enviados++;
             } catch (erro) {
