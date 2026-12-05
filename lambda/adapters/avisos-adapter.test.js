@@ -147,12 +147,12 @@ describe('avisos-adapter', () => {
             expect(await avisos.avisosDoHorario('2027-01-08T12:00Z')).toEqual([]);
         });
 
-        it('F-NOT-007: "Enviar agora" no máximo 3 em 24 horas, em janela que corre', async () => {
+        it('F-NOT-007: "Enviar agora" no máximo 5 em 24 horas, em janela que corre', async () => {
             const org = 'org-limite';
             const h = (hora) => new Date(`2026-12-04T${hora}:00Z`);
-            await avisos.reservarEnvioAgora(org, h('08:00'));
-            await avisos.reservarEnvioAgora(org, h('09:00'));
-            await avisos.reservarEnvioAgora(org, h('10:00'));
+            for (const hora of ['08:00', '09:00', '10:00', '10:30', '10:45']) {
+                await avisos.reservarEnvioAgora(org, h(hora));
+            }
             const erro = await avisos.reservarEnvioAgora(org, h('11:00')).catch((e) => e);
             expect(erro).toBeInstanceOf(ErroLimite);
             expect(erro.statusCode).toBe(429);

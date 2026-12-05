@@ -188,10 +188,10 @@ describe('gerenciar-levantamentos.js', () => {
                 expect(avisosAdapter.reservarEnvioAgora).toHaveBeenCalledWith(ORG);
             });
 
-            test('F-NOT-007: passou de 3 "Enviar agora" em 24 horas: 429 com liberaEm, e nada sai', async () => {
+            test('F-NOT-007: passou de 5 "Enviar agora" em 24 horas: 429 com liberaEm, e nada sai', async () => {
                 comoPapel('gestor');
                 const {ErroLimite} = jest.requireActual('./erros');
-                avisosAdapter.reservarEnvioAgora.mockRejectedValueOnce(new ErroLimite('Limite de 3 avisos em 24 horas', {liberaEm: '2026-12-05T08:00:00.000Z'}));
+                avisosAdapter.reservarEnvioAgora.mockRejectedValueOnce(new ErroLimite('Limite de 5 avisos em 24 horas', {liberaEm: '2026-12-05T08:00:00.000Z'}));
                 const r = await handler(evento('POST', '/organizacoes/{org}/avisos', p(aviso)));
                 expect(r.statusCode).toBe(429);
                 expect(corpoDe(r)).toEqual(expect.objectContaining({status: 429, liberaEm: '2026-12-05T08:00:00.000Z'}));

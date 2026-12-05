@@ -21,7 +21,7 @@ const IDIOMAS = ['pt', 'es', 'en'];
 
 // F-NOT-007: limites contra abuso
 const MAX_APARELHOS = 10;
-const MAX_AGORA = 3;
+const MAX_AGORA = 5;
 const JANELA_AGORA_MS = 24 * 60 * 60 * 1000;
 
 const idDoEndpoint = (endpoint) => createHash('sha256').update(endpoint).digest('hex').substring(0, 32);
@@ -275,13 +275,13 @@ async function cancelarAviso(org, id) {
 const chaveLimiteAgora = (org) => ({PK: `ORG#${org}`, SK: 'LIMITE#AGORA'});
 
 /**
- * Reserva um "Enviar agora" da organização (F-NOT-007): no máximo 3 em 24 horas, em janela que
+ * Reserva um "Enviar agora" da organização (F-NOT-007): no máximo 5 em 24 horas, em janela que
  * corre. A gravação é condicionada à versão lida, para dois envios ao mesmo tempo não passarem do
  * limite; se outro gravou antes, lê de novo.
  * @param {string} org id da organização
  * @param {Date} [agora] instante atual
  * @return {Promise<void>}
- * @throws {ErroLimite} com `liberaEm` (ISO), quando o mais antigo dos 3 completa 24 horas
+ * @throws {ErroLimite} com `liberaEm` (ISO), quando o mais antigo dos 5 completa 24 horas
  */
 async function reservarEnvioAgora(org, agora = new Date()) {
     const cliente = buildCliente();
