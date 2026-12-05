@@ -88,6 +88,8 @@ data "aws_iam_policy_document" "tabela_levantamentos_gestao" {
       # Exclusão de conta (F-CONTA-001) e de organização (F-ORG-005): percorre a tabela
       "dynamodb:Scan",
       "dynamodb:UpdateItem",
+      # Troca de papel e saída de um dono (F-ORG-004): transação que confere o outro dono
+      "dynamodb:ConditionCheckItem",
     ]
     resources = [
       aws_dynamodb_table.levantamentos.arn,

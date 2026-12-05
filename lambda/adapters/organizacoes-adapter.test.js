@@ -147,6 +147,21 @@ describe('organizacoes-adapter', () => {
             expect((await orgs.listarMembros(id)).map((m) => m.sub)).toEqual([beto.id]);
         });
 
+        it('dois donos saindo ao mesmo tempo: o segundo recebe conflito e a organização fica com dono', async () => {
+            await orgs.definirPapel(id, beto.id, 'dono');
+            // A Ana deixa de ser dona entre a leitura da lista e a gravação do Beto.
+            const original = tabela.send.getMockImplementation();
+            tabela.send.mockImplementation(async (comando) => {
+                if (comando.tipo === 'transact') {
+                    tabela.itens.get(`ORG#${id}|MEMBRO#${ana.id}`).papel = 'gestor';
+                }
+                return original(comando);
+            });
+
+            await expect(orgs.definirPapel(id, beto.id, 'agente')).rejects.toBeInstanceOf(ErroConflito);
+            expect((await orgs.obterMembro(id, beto.id)).papel).toBe('dono');
+        });
+
         it('membro inexistente: não encontrado', async () => {
             await expect(orgs.definirPapel(id, caio.id, 'agente')).rejects.toBeInstanceOf(ErroNaoEncontrado);
             await expect(orgs.removerMembro(id, caio.id)).rejects.toBeInstanceOf(ErroNaoEncontrado);
@@ -170,6 +185,18 @@ describe('organizacoes-adapter', () => {
             expect(chaves.filter((k) => k.startsWith('CONVITE#'))).toEqual([]);
             expect(chaves.filter((k) => k.startsWith(`ORG#${b.id}#MUN#`)).length).toBe(1);
             expect(await orgs.listarDoUsuario(beto.id)).toEqual([]);
+        });
+
+        it('membros e o registro da organização são os últimos a sair', async () => {
+            const a = await orgs.criarOrganizacao({nome: 'Org A'}, ana);
+            const registro = {municipio_ibge: 1302603, municipio_uf: 'AM', periodo_inicio: '2026-01-01', dados: {}};
+            await inserirDocumento({organizacao: a.id, registro, resumo: {}});
+            tabela.send.mockClear();
+
+            await orgs.apagarOrganizacao(a.id);
+
+            const apagadas = tabela.send.mock.calls.filter(([c]) => c.tipo === 'delete').map(([c]) => `${c.input.Key.PK}|${c.input.Key.SK}`);
+            expect(apagadas.slice(-3)).toEqual([`USUARIO#${ana.id}|ORG#${a.id}`, `ORG#${a.id}|MEMBRO#${ana.id}`, `ORG#${a.id}|META`]);
         });
 
         it('lista onde a pessoa é a única dona e, sem bloqueio, tira a pessoa de todas', async () => {

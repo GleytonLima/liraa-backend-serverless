@@ -12,7 +12,9 @@
  * Os envios da organização ficam em partições que começam com `ORG#<org>#` (database-adapter.js).
  */
 const {randomBytes} = require('crypto');
-const {DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand} = require('@aws-sdk/lib-dynamodb');
+const {
+    DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand,
+} = require('@aws-sdk/lib-dynamodb');
 const {buildCliente, tabela} = require('./database-adapter');
 const {ErroConflito, ErroNaoEncontrado, ErroRequisicao} = require('../erros');
 
@@ -113,11 +115,11 @@ async function obterMembro(org, sub) {
     return Item ? {sub, ...semChaves(Item)} : null;
 }
 
+const itemDoMembro = (org, usuario, papel, entrouEm) =>
+    ({PK: `ORG#${org}`, SK: `MEMBRO#${usuario.id}`, papel, nome: usuario.nome, email: usuario.email, entrouEm});
+
 async function gravarMembro(cliente, org, usuario, papel, entrouEm = new Date().toISOString()) {
-    await cliente.send(new PutCommand({
-        TableName: tabela(),
-        Item: {PK: `ORG#${org}`, SK: `MEMBRO#${usuario.id}`, papel, nome: usuario.nome, email: usuario.email, entrouEm},
-    }));
+    await cliente.send(new PutCommand({TableName: tabela(), Item: itemDoMembro(org, usuario, papel, entrouEm)}));
     await cliente.send(new PutCommand({
         TableName: tabela(), Item: {PK: `USUARIO#${usuario.id}`, SK: `ORG#${org}`, papel},
     }));
@@ -238,10 +240,37 @@ async function listarMembros(org) {
     return itens.map((i) => ({sub: i.SK.substring(7), ...semChaves(i)}));
 }
 
-async function garantirOutroDono(org, sub) {
-    const donos = (await listarMembros(org)).filter((m) => m.papel === 'dono');
-    if (donos.length === 1 && donos[0].sub === sub) {
-        throw new ErroConflito('A organização precisa de pelo menos um dono. Torne outro membro dono antes.');
+const MSG_ULTIMO_DONO = 'A organização precisa de pelo menos um dono. Torne outro membro dono antes.';
+
+/**
+ * Grava (ou apaga) o vínculo de um dono que deixa de ser dono, numa transação que confere que outro
+ * membro continua dono: dois donos saindo ao mesmo tempo não deixam a organização sem dono.
+ * @param {object} cliente DynamoDB
+ * @param {string} org id
+ * @param {string} sub quem deixa de ser dono
+ * @param {object|null} item o novo item do membro, ou null para tirar da organização
+ */
+async function deixarDeSerDono(cliente, org, sub, item) {
+    const outros = (await listarMembros(org)).filter((m) => m.papel === 'dono' && m.sub !== sub);
+    if (!outros.length) {
+        throw new ErroConflito(MSG_ULTIMO_DONO);
+    }
+    const acao = item ?
+        {Put: {TableName: tabela(), Item: item}} :
+        {Delete: {TableName: tabela(), Key: {PK: `ORG#${org}`, SK: `MEMBRO#${sub}`}}};
+    try {
+        await cliente.send(new TransactWriteCommand({TransactItems: [
+            {ConditionCheck: {
+                TableName: tabela(), Key: {PK: `ORG#${org}`, SK: `MEMBRO#${outros[0].sub}`},
+                ConditionExpression: 'papel = :dono', ExpressionAttributeValues: {':dono': 'dono'},
+            }},
+            acao,
+        ]}));
+    } catch (err) {
+        if (err.name === 'TransactionCanceledException') {
+            throw new ErroConflito(MSG_ULTIMO_DONO);
+        }
+        throw err;
     }
 }
 
@@ -259,11 +288,12 @@ async function definirPapel(org, sub, papel) {
     if (!membro) {
         throw new ErroNaoEncontrado('Membro não encontrado');
     }
-    if (membro.papel === 'dono' && papel !== 'dono') {
-        await garantirOutroDono(org, sub);
-    }
     const cliente = buildCliente();
-    await gravarMembro(cliente, org, {id: sub, nome: membro.nome, email: membro.email}, papel, membro.entrouEm);
+    const usuario = {id: sub, nome: membro.nome, email: membro.email};
+    if (membro.papel === 'dono' && papel !== 'dono') {
+        await deixarDeSerDono(cliente, org, sub, itemDoMembro(org, usuario, papel, membro.entrouEm));
+    }
+    await gravarMembro(cliente, org, usuario, papel, membro.entrouEm);
     await revogarConvitesDe(cliente, org, sub, papel);
     return {...membro, papel};
 }
@@ -279,10 +309,11 @@ async function removerMembro(org, sub) {
     if (!membro) {
         throw new ErroNaoEncontrado('Membro não encontrado');
     }
+    const cliente = buildCliente();
     if (membro.papel === 'dono') {
-        await garantirOutroDono(org, sub);
+        await deixarDeSerDono(cliente, org, sub, null);
     }
-    await apagarMembro(buildCliente(), org, sub);
+    await apagarMembro(cliente, org, sub);
 }
 
 /**
@@ -383,16 +414,7 @@ async function aceitarConvite(codigo, usuario) {
 async function apagarOrganizacao(org) {
     validarIdOrganizacao(org);
     const cliente = buildCliente();
-    const membros = await listarMembros(org);
-    const convites = await doPrefixo(cliente, `ORG#${org}`, 'CONVITE#');
-    let apagados = 0;
-    for (const m of membros) {
-        await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK: `USUARIO#${m.sub}`, SK: `ORG#${org}`}}));
-    }
-    for (const c of convites) {
-        const codigo = c.SK.substring(8);
-        await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK: `CONVITE#${codigo}`, SK: 'META'}}));
-    }
+    const chaves = [];
     let inicio;
     do {
         const pagina = await cliente.send(new ScanCommand({
@@ -402,12 +424,26 @@ async function apagarOrganizacao(org) {
             ProjectionExpression: 'PK, SK',
             ExclusiveStartKey: inicio,
         }));
-        for (const {PK, SK} of pagina.Items ?? []) {
-            await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK, SK}}));
-            apagados++;
-        }
+        chaves.push(...(pagina.Items ?? []));
         inicio = pagina.LastEvaluatedKey;
     } while (inicio);
+    // Membros e o registro da organização saem por último: se a exclusão parar no meio, quem pediu
+    // continua dono e pode pedir de novo.
+    const ordem = (k) => (k.SK === 'META' ? 2 : k.PK === `ORG#${org}` && k.SK.startsWith('MEMBRO#') ? 1 : 0);
+    chaves.sort((a, b) => ordem(a) - ordem(b));
+    let apagados = 0;
+    for (const {PK, SK} of chaves) {
+        if (PK === `ORG#${org}` && SK.startsWith('CONVITE#')) {
+            await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK: SK, SK: 'META'}}));
+        }
+        if (PK === `ORG#${org}` && SK.startsWith('MEMBRO#')) {
+            await cliente.send(new DeleteCommand({
+                TableName: tabela(), Key: {PK: `USUARIO#${SK.substring(7)}`, SK: `ORG#${org}`},
+            }));
+        }
+        await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK, SK}}));
+        apagados++;
+    }
     return apagados;
 }
 

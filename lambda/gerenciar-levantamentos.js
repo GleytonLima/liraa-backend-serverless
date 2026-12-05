@@ -228,6 +228,9 @@ const rotas = {
         if (unicas.length) {
             throw new ErroConflito('Você é o único dono destas organizações', {organizacoes: unicas});
         }
+        for (const o of await orgs.listarDoUsuario(usuario.id)) {
+            await avisosAdapter.anonimizarAutor(o.id, usuario.id);
+        }
         await orgs.sairDeTodas(usuario.id);
         const anonimizados = await anonimizarEnviosDoUsuario(usuario.id);
         await avisosAdapter.apagarInscricoesDoUsuario(usuario.id);

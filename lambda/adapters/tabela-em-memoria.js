@@ -2,8 +2,8 @@
 /**
  * Só para testes: uma tabela em memória que imita o que os adaptadores usam do DynamoDB (Put com
  * condição, Get, Delete, Update do usuário anonimizado, Query com igualdade + BETWEEN ou
- * begins_with, na tabela e nos índices, com ordem, Limit e ExclusiveStartKey, e Scan com os filtros
- * usados). Usar com:
+ * begins_with, na tabela e nos índices, com ordem, Limit e ExclusiveStartKey, Scan com os filtros
+ * usados e TransactWrite com a condição de papel). Usar com:
  *   jest.mock('@aws-sdk/lib-dynamodb', () => require('./tabela-em-memoria').mockLibDynamodb());
  */
 const INDICES = {'por-uf': ['GSI1PK', 'GSI1SK'], 'por-ano': ['GSI2PK', 'GSI2SK']};
@@ -18,6 +18,7 @@ function mockLibDynamodb() {
         QueryCommand: comando('query'),
         ScanCommand: comando('scan'),
         UpdateCommand: comando('update'),
+        TransactWriteCommand: comando('transact'),
     };
 }
 
@@ -51,6 +52,24 @@ function tabelaEmMemoria() {
                     throw erroCondicao();
                 }
                 itens.set(chave(input.Item), copia(input.Item));
+                return {};
+            }
+            if (tipo === 'transact') {
+                const falhou = input.TransactItems.some(({ConditionCheck: c}) =>
+                    c && itens.get(chave(c.Key))?.papel !== c.ExpressionAttributeValues[':dono']);
+                if (falhou) {
+                    const erro = new Error('transação cancelada');
+                    erro.name = 'TransactionCanceledException';
+                    throw erro;
+                }
+                input.TransactItems.forEach(({Put, Delete}) => {
+                    if (Put) {
+                        itens.set(chave(Put.Item), copia(Put.Item));
+                    }
+                    if (Delete) {
+                        itens.delete(chave(Delete.Key));
+                    }
+                });
                 return {};
             }
             if (tipo === 'get') {

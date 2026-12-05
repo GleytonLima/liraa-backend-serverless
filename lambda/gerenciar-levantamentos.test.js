@@ -23,6 +23,7 @@ jest.mock('./adapters/avisos-adapter', () => ({
     salvarInscricao: jest.fn(),
     apagarInscricao: jest.fn(),
     apagarInscricoesDoUsuario: jest.fn(),
+    anonimizarAutor: jest.fn(),
     validarAviso: jest.requireActual('./adapters/avisos-adapter').validarAviso,
     listarAvisos: jest.fn(),
     agendarAviso: jest.fn(),
@@ -317,13 +318,16 @@ describe('gerenciar-levantamentos.js', () => {
             excluirUsuario.mockImplementation(async () => ordem.push('excluir'));
             avisosAdapter.apagarInscricoesDoUsuario.mockImplementation(async () => ordem.push('avisos'));
 
+            orgs.listarDoUsuario.mockResolvedValue([{id: ORG, papel: 'agente'}]);
+            avisosAdapter.anonimizarAutor.mockImplementation(async () => ordem.push('autor'));
             const r = await handler(evento('DELETE', '/conta'));
 
             expect(r.statusCode).toBe(200);
             expect(corpoDe(r)).toEqual({anonimizados: 3});
+            expect(avisosAdapter.anonimizarAutor).toHaveBeenCalledWith(ORG, 'sub-ana');
             expect(excluirUsuario).toHaveBeenCalledWith('Google_1');
             expect(avisosAdapter.apagarInscricoesDoUsuario).toHaveBeenCalledWith('sub-ana');
-            expect(ordem).toEqual(['sair', 'anonimizar', 'avisos', 'excluir']);
+            expect(ordem).toEqual(['autor', 'sair', 'anonimizar', 'avisos', 'excluir']);
         });
 
         test('única dona de alguma organização: 409 com os nomes, e nada é apagado', async () => {
