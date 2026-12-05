@@ -184,6 +184,7 @@ const rotas = {
         if (aviso.quando) {
             return resposta(201, await avisosAdapter.agendarAviso(p.org, aviso, usuario));
         }
+        await avisosAdapter.reservarEnvioAgora(p.org);
         const {enviados} = await avisos.daOrganizacao(p.org, {...aviso, id: randomBytes(6).toString('hex')});
         return resposta(200, {enviados});
     },

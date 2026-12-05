@@ -28,6 +28,7 @@ jest.mock('./adapters/avisos-adapter', () => ({
     agendarAviso: jest.fn(),
     cancelarAviso: jest.fn(),
     apagarAvisosDaOrganizacao: jest.fn(),
+    reservarEnvioAgora: jest.fn(),
 }));
 jest.mock('./avisos', () => ({entrada: jest.fn(), daOrganizacao: jest.fn(), semFalhar: (evento, acao) => acao()}));
 const avisosAdapter = require('./adapters/avisos-adapter');
@@ -184,6 +185,17 @@ describe('gerenciar-levantamentos.js', () => {
                 expect(corpoDe(r)).toEqual({enviados: 3});
                 expect(avisos.daOrganizacao).toHaveBeenCalledWith(ORG, expect.objectContaining({titulo: 'Reunião', papeis: ['agente', 'gestor'], id: expect.any(String)}));
                 expect(avisosAdapter.agendarAviso).not.toHaveBeenCalled();
+                expect(avisosAdapter.reservarEnvioAgora).toHaveBeenCalledWith(ORG);
+            });
+
+            test('F-NOT-007: passou de 3 "Enviar agora" em 24 horas: 429 com liberaEm, e nada sai', async () => {
+                comoPapel('gestor');
+                const {ErroLimite} = jest.requireActual('./erros');
+                avisosAdapter.reservarEnvioAgora.mockRejectedValueOnce(new ErroLimite('Limite de 3 avisos em 24 horas', {liberaEm: '2026-12-05T08:00:00.000Z'}));
+                const r = await handler(evento('POST', '/organizacoes/{org}/avisos', p(aviso)));
+                expect(r.statusCode).toBe(429);
+                expect(corpoDe(r)).toEqual(expect.objectContaining({status: 429, liberaEm: '2026-12-05T08:00:00.000Z'}));
+                expect(avisos.daOrganizacao).not.toHaveBeenCalled();
             });
 
             test('agendar grava com a data; lista e cancela', async () => {
@@ -195,6 +207,7 @@ describe('gerenciar-levantamentos.js', () => {
                 const r = await handler(evento('POST', '/organizacoes/{org}/avisos', p({...aviso, quando: quando.toISOString(), repeticao: 'semanal'})));
                 expect(r.statusCode).toBe(201);
                 expect(avisosAdapter.agendarAviso).toHaveBeenCalledWith(ORG, expect.objectContaining({quando, repeticao: 'semanal'}), expect.objectContaining({id: 'sub-ana'}));
+                expect(avisosAdapter.reservarEnvioAgora).not.toHaveBeenCalled();
                 expect(corpoDe(await handler(evento('GET', '/organizacoes/{org}/avisos', p({}))))).toEqual({avisos: [{id: 'a1'}]});
                 expect((await handler(evento('DELETE', '/organizacoes/{org}/avisos/{aviso}', p({}, {aviso: 'a1'})))).statusCode).toBe(204);
                 expect(avisosAdapter.cancelarAviso).toHaveBeenCalledWith(ORG, 'a1');

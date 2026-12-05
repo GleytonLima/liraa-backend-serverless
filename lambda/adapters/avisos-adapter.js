@@ -8,15 +8,21 @@
  *   ({endpoint, chaves: {p256dh, auth}, idioma, entradas, envios, organizacao, criadaEm});
  * - aviso agendado: PK `ORG#<org>`, SK `AVISO#<id>`
  *   ({id, titulo, mensagem, papeis, repeticao, proximo, dia, criadoPor, criadoEm});
- * - índice por horário: PK `AGENDA#<horário UTC de 15 em 15 min>`, SK `ORG#<org>#AVISO#<id>`.
+ * - índice por horário: PK `AGENDA#<horário UTC de 15 em 15 min>`, SK `ORG#<org>#AVISO#<id>`;
+ * - limite do "Enviar agora" (F-NOT-007): PK `ORG#<org>`, SK `LIMITE#AGORA` ({envios, versao}).
  */
 const {createHash, randomBytes} = require('crypto');
 const {DeleteCommand, GetCommand, PutCommand, QueryCommand} = require('@aws-sdk/lib-dynamodb');
 const {buildCliente, tabela} = require('./database-adapter');
-const {ErroNaoEncontrado, ErroRequisicao} = require('../erros');
+const {ErroLimite, ErroNaoEncontrado, ErroRequisicao} = require('../erros');
 
 const TIPOS = ['entradas', 'envios', 'organizacao'];
 const IDIOMAS = ['pt', 'es', 'en'];
+
+// F-NOT-007: limites contra abuso
+const MAX_APARELHOS = 10;
+const MAX_AGORA = 3;
+const JANELA_AGORA_MS = 24 * 60 * 60 * 1000;
 
 const idDoEndpoint = (endpoint) => createHash('sha256').update(endpoint).digest('hex').substring(0, 32);
 
@@ -68,16 +74,27 @@ async function salvarInscricao(sub, dados) {
         await apagarInscricao(sub, endpoint);
         return {...opcoes, idioma};
     }
-    await buildCliente().send(new PutCommand({
+    const cliente = buildCliente();
+    const sk = `PUSH#${idDoEndpoint(endpoint)}`;
+    const existentes = await doPrefixo(cliente, `USUARIO#${sub}`, 'PUSH#');
+    const atual = existentes.find((i) => i.SK === sk);
+    if (!atual) {
+        // F-NOT-007: no máximo 10 aparelhos; o novo toma o lugar dos mais antigos
+        const antigas = existentes.sort((a, b) => String(a.criadaEm).localeCompare(String(b.criadaEm)));
+        for (const {PK, SK} of antigas.slice(0, Math.max(0, antigas.length - MAX_APARELHOS + 1))) {
+            await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK, SK}}));
+        }
+    }
+    await cliente.send(new PutCommand({
         TableName: tabela(),
         Item: {
             PK: `USUARIO#${sub}`,
-            SK: `PUSH#${idDoEndpoint(endpoint)}`,
+            SK: sk,
             endpoint,
             chaves: {p256dh, auth},
             idioma,
             ...opcoes,
-            criadaEm: new Date().toISOString(),
+            criadaEm: atual?.criadaEm ?? new Date().toISOString(),
         },
     }));
     return {...opcoes, idioma};
@@ -255,16 +272,58 @@ async function cancelarAviso(org, id) {
     await cliente.send(new DeleteCommand({TableName: tabela(), Key: {PK: `ORG#${org}`, SK: `AVISO#${id}`}}));
 }
 
+const chaveLimiteAgora = (org) => ({PK: `ORG#${org}`, SK: 'LIMITE#AGORA'});
+
 /**
- * Apaga os avisos agendados da organização (exclusão da organização).
+ * Reserva um "Enviar agora" da organização (F-NOT-007): no máximo 3 em 24 horas, em janela que
+ * corre. A gravação é condicionada à versão lida, para dois envios ao mesmo tempo não passarem do
+ * limite; se outro gravou antes, lê de novo.
  * @param {string} org id da organização
- * @return {Promise<number>} quantos apagou
+ * @param {Date} [agora] instante atual
+ * @return {Promise<void>}
+ * @throws {ErroLimite} com `liberaEm` (ISO), quando o mais antigo dos 3 completa 24 horas
+ */
+async function reservarEnvioAgora(org, agora = new Date()) {
+    const cliente = buildCliente();
+    for (let tentativa = 0; tentativa < 3; tentativa++) {
+        const {Item} = await cliente.send(new GetCommand({TableName: tabela(), Key: chaveLimiteAgora(org)}));
+        const recentes = (Item?.envios ?? [])
+            .filter((h) => agora.getTime() - new Date(h).getTime() < JANELA_AGORA_MS)
+            .sort();
+        if (recentes.length >= MAX_AGORA) {
+            const liberaEm = new Date(new Date(recentes[0]).getTime() + JANELA_AGORA_MS).toISOString();
+            throw new ErroLimite(`Limite de ${MAX_AGORA} avisos em 24 horas`, {liberaEm});
+        }
+        const versao = Item?.versao ?? 0;
+        try {
+            await cliente.send(new PutCommand({
+                TableName: tabela(),
+                Item: {...chaveLimiteAgora(org), envios: [...recentes, agora.toISOString()], versao: versao + 1},
+                ...(Item ?
+                    {ConditionExpression: 'versao = :versao', ExpressionAttributeValues: {':versao': versao}} :
+                    {ConditionExpression: 'attribute_not_exists(PK)'}),
+            }));
+            return;
+        } catch (erro) {
+            if (erro?.name !== 'ConditionalCheckFailedException') {
+                throw erro;
+            }
+        }
+    }
+    throw new Error('Não foi possível reservar o envio do aviso');
+}
+
+/**
+ * Apaga os avisos agendados e o limite do "Enviar agora" da organização (exclusão da organização).
+ * @param {string} org id da organização
+ * @return {Promise<number>} quantos avisos agendados apagou
  */
 async function apagarAvisosDaOrganizacao(org) {
     const avisos = await listarAvisos(org);
     for (const aviso of avisos) {
         await cancelarAviso(org, aviso.id);
     }
+    await buildCliente().send(new DeleteCommand({TableName: tabela(), Key: chaveLimiteAgora(org)}));
     return avisos.length;
 }
 
@@ -315,6 +374,8 @@ async function avancarAviso(aviso) {
 module.exports = {
     TIPOS,
     MAX_AGENDADOS,
+    MAX_APARELHOS,
+    MAX_AGORA,
     salvarInscricao,
     apagarInscricao,
     inscricoesDe,
@@ -326,6 +387,7 @@ module.exports = {
     agendarAviso,
     cancelarAviso,
     apagarAvisosDaOrganizacao,
+    reservarEnvioAgora,
     avisosDoHorario,
     avancarAviso,
 };

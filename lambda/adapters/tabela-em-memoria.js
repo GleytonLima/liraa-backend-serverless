@@ -47,6 +47,9 @@ function tabelaEmMemoria() {
                 if (atual && condicao === 'attribute_not_exists(PK)') {
                     throw erroCondicao();
                 }
+                if (condicao === 'versao = :versao' && atual?.versao !== valores[':versao']) {
+                    throw erroCondicao();
+                }
                 itens.set(chave(input.Item), copia(input.Item));
                 return {};
             }

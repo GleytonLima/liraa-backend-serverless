@@ -43,4 +43,12 @@ class ErroConflito extends ErroHttp {
     }
 }
 
-module.exports = {ErroHttp, ErroRequisicao, ErroProibido, ErroNaoEncontrado, ErroConflito};
+/** Limite de uso atingido (ex.: "Enviar agora" 3 vezes em 24 horas): 429, com quando libera. */
+class ErroLimite extends ErroHttp {
+    constructor(mensagem, extra = {}) {
+        super(429, 'Limite atingido', mensagem, extra);
+        this.name = 'ErroLimite';
+    }
+}
+
+module.exports = {ErroHttp, ErroRequisicao, ErroProibido, ErroNaoEncontrado, ErroConflito, ErroLimite};

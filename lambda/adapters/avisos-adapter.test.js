@@ -7,7 +7,7 @@ const {DynamoDBDocumentClient} = require('@aws-sdk/lib-dynamodb');
 const {tabelaEmMemoria} = require('./tabela-em-memoria');
 const avisos = require('./avisos-adapter');
 const orgs = require('./organizacoes-adapter');
-const {ErroNaoEncontrado, ErroRequisicao} = require('../erros');
+const {ErroLimite, ErroNaoEncontrado, ErroRequisicao} = require('../erros');
 
 const ana = {id: 'sub-ana', nome: 'Ana', email: 'ana@saude.co'};
 const inscricao = (n = 1) => ({endpoint: `https://fcm.googleapis.com/fcm/send/abc${n}`, keys: {p256dh: 'BPchave', auth: 'segredo'}});
@@ -45,6 +45,26 @@ describe('avisos-adapter', () => {
             await avisos.salvarInscricao(ana.id, {inscricao: inscricao(2), envios: true});
             await avisos.apagarInscricao(ana.id, inscricao(2).endpoint);
             expect(await avisos.inscricoesDe(ana.id)).toEqual([]);
+        });
+
+        it('F-NOT-007: no máximo 10 aparelhos; o 11º apaga o mais antigo; atualizar não conta', async () => {
+            jest.useFakeTimers({now: new Date('2026-12-04T10:00:00Z')});
+            try {
+                for (let n = 1; n <= avisos.MAX_APARELHOS; n++) {
+                    jest.setSystemTime(new Date(Date.UTC(2026, 11, 4, 10, n)));
+                    await avisos.salvarInscricao(ana.id, {inscricao: inscricao(n), envios: true});
+                }
+                await avisos.salvarInscricao(ana.id, {inscricao: inscricao(1), organizacao: true});
+                expect(await avisos.inscricoesDe(ana.id)).toHaveLength(10);
+
+                await avisos.salvarInscricao(ana.id, {inscricao: inscricao(11), envios: true});
+                const endpoints = (await avisos.inscricoesDe(ana.id)).map((i) => i.endpoint);
+                expect(endpoints).toHaveLength(10);
+                expect(endpoints).toContain(inscricao(11).endpoint);
+                expect(endpoints).not.toContain(inscricao(1).endpoint);
+            } finally {
+                jest.useRealTimers();
+            }
         });
 
         it('endpoint sem https ou chaves faltando: erro da requisição', async () => {
@@ -125,6 +145,31 @@ describe('avisos-adapter', () => {
             await expect(avisos.cancelarAviso(org.id, um.id)).rejects.toBeInstanceOf(ErroNaoEncontrado);
             expect(await avisos.apagarAvisosDaOrganizacao(org.id)).toBe(1);
             expect(await avisos.avisosDoHorario('2027-01-08T12:00Z')).toEqual([]);
+        });
+
+        it('F-NOT-007: "Enviar agora" no máximo 3 em 24 horas, em janela que corre', async () => {
+            const org = 'org-limite';
+            const h = (hora) => new Date(`2026-12-04T${hora}:00Z`);
+            await avisos.reservarEnvioAgora(org, h('08:00'));
+            await avisos.reservarEnvioAgora(org, h('09:00'));
+            await avisos.reservarEnvioAgora(org, h('10:00'));
+            const erro = await avisos.reservarEnvioAgora(org, h('11:00')).catch((e) => e);
+            expect(erro).toBeInstanceOf(ErroLimite);
+            expect(erro.statusCode).toBe(429);
+            expect(erro.extra).toEqual({liberaEm: '2026-12-05T08:00:00.000Z'});
+
+            await avisos.reservarEnvioAgora(org, new Date('2026-12-05T08:00:00Z'));
+            await expect(avisos.reservarEnvioAgora(org, new Date('2026-12-05T08:30:00Z'))).rejects.toBeInstanceOf(ErroLimite);
+            await avisos.reservarEnvioAgora('outra-org', h('11:00'));
+        });
+
+        it('F-NOT-007: excluir a organização apaga o limite do "Enviar agora"', async () => {
+            const org = await orgs.criarOrganizacao({nome: 'SES Manaus'}, ana);
+            for (let i = 0; i < avisos.MAX_AGORA; i++) {
+                await avisos.reservarEnvioAgora(org.id);
+            }
+            await avisos.apagarAvisosDaOrganizacao(org.id);
+            await expect(avisos.reservarEnvioAgora(org.id)).resolves.toBeUndefined();
         });
 
         it('no máximo 20 agendados por organização', async () => {

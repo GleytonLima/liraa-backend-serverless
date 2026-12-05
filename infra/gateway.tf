@@ -25,3 +25,16 @@ resource "aws_api_gateway_stage" "example" {
   rest_api_id   = aws_api_gateway_rest_api.example.id
   stage_name    = "dev"
 }
+
+# F-NOT-007: limite de chamadas para a API inteira (todas as rotas e pessoas juntas). Acima disso o
+# API Gateway responde 429; o uso normal fica muito abaixo.
+resource "aws_api_gateway_method_settings" "limite" {
+  rest_api_id = aws_api_gateway_rest_api.example.id
+  stage_name  = aws_api_gateway_stage.example.stage_name
+  method_path = "*/*"
+
+  settings {
+    throttling_rate_limit  = 20
+    throttling_burst_limit = 50
+  }
+}
