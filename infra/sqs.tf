@@ -1,6 +1,8 @@
 # a fila aws sqs a seguir recebe os registros validados pelo lambda
 resource "aws_sqs_queue" "liraa_registros_validados" {
   name = "liraa-registros-validados"
+  # 6 vezes o tempo limite do processador (30 s): a mensagem não volta à fila enquanto ele trabalha
+  visibility_timeout_seconds = 180
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.liraa_registros_validados_deadletter.arn
     maxReceiveCount     = 3

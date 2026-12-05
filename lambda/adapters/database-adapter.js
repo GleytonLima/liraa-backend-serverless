@@ -113,7 +113,8 @@ async function atualizarMapa(cliente, envio) {
     }
 }
 
-// Grava um envio validado e o resumo do ciclo do município (F-API-001).
+// Grava um envio validado e o resumo do ciclo do município (F-API-001); devolve o id, ou null se
+// o envio já estava gravado.
 async function inserirDocumento(documento) {
     const cliente = buildCliente();
     const {registro} = documento;
@@ -124,7 +125,9 @@ async function inserirDocumento(documento) {
     }
     const territorio = territorioDoEnvio(documento);
     const {municipio} = territorio;
-    const uuid = randomUUID();
+    // O id vem da validação (idLote): se a fila entregar a mesma mensagem de novo, o envio não se repete.
+    const idLote = String(documento.dados_recebimento?.idLote ?? '');
+    const uuid = /^[0-9a-f-]{36}$/.test(idLote) ? idLote : randomUUID();
     const envio = {
         ...documento,
         territorio,
@@ -137,7 +140,17 @@ async function inserirDocumento(documento) {
         GSI2SK: `${periodo}#${municipio}`,
     };
 
-    await cliente.send(new PutCommand({TableName: tabela(), Item: envio}));
+    try {
+        await cliente.send(new PutCommand({
+            TableName: tabela(), Item: envio, ConditionExpression: 'attribute_not_exists(PK)',
+        }));
+    } catch (err) {
+        if (err.name !== 'ConditionalCheckFailedException') {
+            throw err;
+        }
+        log.info('envio.repetido', {id: envio._id});
+        return null;
+    }
     log.info('envio.gravado', {id: envio._id});
     await atualizarMapa(cliente, envio);
     return envio._id;
@@ -217,6 +230,14 @@ function chaveDoItem(item, consulta) {
     return chave;
 }
 
+// O cursor tem só as chaves da consulta em que parou, todas texto, e na partição dela.
+function cursorDaConsulta(k, consulta) {
+    const esperadas = consulta.indice ? ['PK', 'SK', consulta.chave, consulta.ordem] : ['PK', 'SK'];
+    const nomes = Object.keys(k);
+    return nomes.length === esperadas.length && esperadas.every((n) => typeof k[n] === 'string') &&
+        k[consulta.chave] === consulta.valor;
+}
+
 // Lista envios com filtro, ordem e cursor (F-API-002). Busca um item além do limite para saber
 // se há mais páginas sem devolver uma página vazia no fim.
 async function listarLevantamentos(filtro = {}, opcoes = {}) {
@@ -226,6 +247,9 @@ async function listarLevantamentos(filtro = {}, opcoes = {}) {
     const consultas = consultasDoFiltro(filtro, crescente);
     const inicio = lerCursor(opcoes.cursor);
     if (inicio.p >= consultas.length && consultas.length) {
+        throw new ErroRequisicao('Cursor inválido');
+    }
+    if (inicio.k && !cursorDaConsulta(inicio.k, consultas[inicio.p])) {
         throw new ErroRequisicao('Cursor inválido');
     }
 

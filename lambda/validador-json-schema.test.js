@@ -220,4 +220,35 @@ describe('validadorJsonSchema', () => {
         expect(result.errors).toBeNull();
         expect(territorioDoRegistro(payload)).toEqual({pais: 'HN', regiao: 'HN08', municipio: 'HN0801'});
     });
+
+    describe('F-API-001: corpo do envio dentro do esquema', () => {
+        const valido = () => ({
+            organizacao: 'orgaaaa1', municipio_ibge: 1302603, municipio_nome: 'Manaus', municipio_uf: 'AM',
+            tipo: 'LIRAa', pais: 'BR', periodo_inicio: '2026-03-02', periodo_fim: '2026-03-06',
+            dados: {
+                iip_aegypti: 1.2, ib_aegypti: 1.5, iip_albopictus: 0, ib_albopictus: 0,
+                classificacoes_estrato_iip_aegypti: [{quantidade: 2, percentual: 50, risco: 'Baixo'}],
+                criadouros_aegypti: [{quantidade: 3, criadouro: {sigla: 'A2'}}],
+            },
+        });
+        const valida = (corpo) => validadorJsonSchema(corpo, validadorJsonSchema.schemaLiraa).valid;
+
+        test('o corpo que o app manda passa', () => {
+            expect(valida(valido())).toBe(true);
+        });
+
+        test('campo a mais, lista que o processador usa faltando, texto longo ou lista grande: recusado', () => {
+            expect(valida({...valido(), extra: 1})).toBe(false);
+            const semLista = valido();
+            delete semLista.dados.criadouros_aegypti;
+            expect(valida(semLista)).toBe(false);
+            expect(valida({...valido(), municipio_nome: 'x'.repeat(201)})).toBe(false);
+            const muitos = valido();
+            muitos.dados.criadouros_aegypti = Array(51).fill({quantidade: 1, criadouro: {sigla: 'A1'}});
+            expect(valida(muitos)).toBe(false);
+            const semSigla = valido();
+            semSigla.dados.criadouros_aegypti = [{quantidade: 1, criadouro: {}}];
+            expect(valida(semSigla)).toBe(false);
+        });
+    });
 });

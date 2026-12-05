@@ -33,10 +33,17 @@ function converterStringEmObjeto(str) {
     }
 }
 
+// O resumo de um levantamento tem poucos KB; acima disso não é um envio do app (F-API-001).
+const TAMANHO_MAXIMO = 32 * 1024;
+
 exports.handler = async (event, context) => {
     try {
         const {claims} = event.requestContext.authorizer;
         const eventBodyString = event.body;
+        if (String(eventBodyString ?? '').length > TAMANHO_MAXIMO) {
+            registro.info('envio.recusado', {status: 400, motivo: 'tamanho'});
+            return erroValidacao(`Envio maior que ${TAMANHO_MAXIMO / 1024} KB`);
+        }
         const eventBody = converterStringEmObjeto(eventBodyString);
 
         const resultado = validadorJsonSchema(eventBody, validadorJsonSchema.schemaLiraa);

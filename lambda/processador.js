@@ -63,9 +63,12 @@ module.exports.handler = async (event, context) => {
 
         const resumo = prepararResumo(mensagemJson);
 
-        await inserirDocumento({...mensagemJson, resumo});
-        // F-NOT-003: aviso a donos e gestores; uma falha aqui não refaz o envio.
-        await avisos.semFalhar('envio', () => avisos.envioNovo(mensagemJson));
+        const id = await inserirDocumento({...mensagemJson, resumo});
+        // F-NOT-003: aviso a donos e gestores; uma falha aqui não refaz o envio. Mensagem entregue de
+        // novo pela fila (envio já gravado): sem segundo aviso.
+        if (id !== null) {
+            await avisos.semFalhar('envio', () => avisos.envioNovo(mensagemJson));
+        }
     } catch (erro) {
         const tentativa = Number(event?.Records?.[0]?.attributes?.ApproximateReceiveCount) || undefined;
         registro.erro('processador.falha', erro, {codigo, tentativa});

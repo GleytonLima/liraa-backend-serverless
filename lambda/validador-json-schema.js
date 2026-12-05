@@ -6,6 +6,12 @@ const ajvFormats = require('ajv-formats');
 const ajv = new Ajv({allErrors: true});
 ajvFormats(ajv);
 
+// Corpo do envio (F-API-001): o resumo da calculadora (`LevantamentoResumo.serialize()`), a
+// organização e o território. Campos fora do esquema, textos longos e listas grandes: 400.
+const texto = (maxLength = 200) => ({type: 'string', maxLength});
+const indice = {type: 'number'};
+const quantidade = {type: 'integer', format: 'int32', minimum: 0};
+
 const schemaLiraa = {
     required: [
         'dados',
@@ -16,6 +22,7 @@ const schemaLiraa = {
         'periodo_inicio',
     ],
     type: 'object',
+    additionalProperties: false,
     // Organização (id) e território (F-TER): no Brasil, municipio_ibge; nos demais países,
     // municipio_codigo e regiao_codigo (P-codes). A coerência é conferida em territorio.js.
     properties: {
@@ -27,22 +34,20 @@ const schemaLiraa = {
             type: 'string',
             pattern: '^[A-Za-z]{2}$',
         },
-        municipio_codigo: {
-            type: 'string',
-        },
-        regiao_codigo: {
-            type: 'string',
-        },
-        municipio_uf: {
-            type: 'string',
-        },
-        municipio_nome: {
-            type: 'string',
-        },
+        municipio_codigo: texto(30),
+        regiao_codigo: texto(30),
+        municipio_uf: texto(),
+        municipio_nome: texto(),
         // Fora do Brasil o app manda null (o município vem em municipio_codigo)
         municipio_ibge: {
-            type: ['integer', 'string', 'null'],
+            anyOf: [{type: 'integer'}, {type: 'string', maxLength: 10}, {type: 'null'}],
         },
+        tipo: texto(20),
+        // Versões antigas do app mandam os índices aqui, fora de `dados` (processador.js aceita os dois)
+        iip_aegypti: indice,
+        ib_aegypti: indice,
+        iip_albopictus: indice,
+        ib_albopictus: indice,
         periodo_inicio: {
             type: 'string',
             format: 'date',
@@ -53,54 +58,44 @@ const schemaLiraa = {
         },
         dados: {
             type: 'object',
+            additionalProperties: false,
+            required: ['classificacoes_estrato_iip_aegypti', 'criadouros_aegypti'],
             properties: {
-                iip_aegypti: {
-                    type: 'number'
-                },
-                ib_aegypti: {
-                    type: 'number'
-                },
-                iip_albopictus: {
-                    type: 'number',
-                },
-                ib_albopictus: {
-                    type: 'number',
-                },
+                iip_aegypti: indice,
+                ib_aegypti: indice,
+                iip_albopictus: indice,
+                ib_albopictus: indice,
                 classificacoes_estrato_iip_aegypti: {
                     type: 'array',
+                    maxItems: 20,
                     items: {
                         type: 'object',
+                        additionalProperties: false,
+                        required: ['quantidade', 'risco'],
                         properties: {
-                            quantidade: {
-                                type: 'integer',
-                                format: 'int32',
-                            },
-                            percentual: {
-                                type: 'number'
-                            },
-                            risco: {
-                                type: 'string',
-                            },
+                            quantidade,
+                            percentual: {type: 'number'},
+                            risco: texto(30),
                         },
                     },
                 },
                 criadouros_aegypti: {
                     type: 'array',
+                    maxItems: 50,
                     items: {
                         type: 'object',
+                        additionalProperties: false,
+                        required: ['quantidade', 'criadouro'],
                         properties: {
                             criadouro: {
                                 type: 'object',
+                                additionalProperties: false,
+                                required: ['sigla'],
                                 properties: {
-                                    sigla: {
-                                        type: 'string',
-                                    },
+                                    sigla: texto(10),
                                 },
                             },
-                            quantidade: {
-                                type: 'integer',
-                                format: 'int32',
-                            },
+                            quantidade,
                         },
                     },
                 },

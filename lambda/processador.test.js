@@ -1,6 +1,8 @@
 const {handler} = require('./processador');
 const {inserirDocumento} = require('./adapters/database-adapter');
 
+const avisos = require('./avisos');
+
 jest.mock('./adapters/database-adapter', () => ({
     inserirDocumento: jest.fn(),
 }));
@@ -167,5 +169,19 @@ describe('handler', () => {
         const texto = err.mock.calls.flat().join(' ');
         ['gleytonclima', 'exampleadminuser', '91472973'].forEach((dado) => expect(texto).not.toContain(dado));
         err.mockRestore();
+    });
+
+    it('mensagem repetida (envio já gravado) não avisa de novo', async () => {
+        const aviso = jest.spyOn(avisos, 'semFalhar').mockResolvedValue(undefined);
+        const event = {Records: [{body: JSON.stringify(mensagemJson)}]};
+
+        inserirDocumento.mockResolvedValueOnce('org.BR1.2026-01-01.x');
+        await handler(event, {awsRequestId: 'r1'});
+        expect(aviso).toHaveBeenCalledTimes(1);
+
+        inserirDocumento.mockResolvedValueOnce(null);
+        await handler(event, {awsRequestId: 'r2'});
+        expect(aviso).toHaveBeenCalledTimes(1);
+        aviso.mockRestore();
     });
 });

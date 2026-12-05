@@ -65,6 +65,16 @@ describe('database-adapter (DynamoDB)', () => {
             expect(tabela.itens.get(`ORG#${ORG}#MAPA#HN#2026|HN0801`)._id).toBe(id);
         });
 
+        it('a mesma mensagem entregue de novo não grava o envio duas vezes', async () => {
+            const idLote = '6cb21958-278c-467b-88a0-f4ee6feca250';
+            const mensagem = envio(1302603, 'AM', '2026-03-02', {dados_recebimento: {idLote}});
+            const id = await inserirDocumento(mensagem);
+
+            expect(id).toBe(`orgaaaa1.BR1302603.2026-03-02.${idLote}`);
+            expect(await inserirDocumento(mensagem)).toBeNull();
+            expect([...tabela.itens.values()].filter((i) => i.SK?.startsWith('ENVIO#'))).toHaveLength(1);
+        });
+
         it('envio sem organização é recusado', async () => {
             await expect(inserirDocumento(envio(1302603, 'AM', '2026-03-02', {organizacao: undefined})))
                 .rejects.toBeInstanceOf(ErroRequisicao);
@@ -169,6 +179,13 @@ describe('database-adapter (DynamoDB)', () => {
 
         it('cursor inválido é erro da requisição', async () => {
             await expect(listarLevantamentos({org: ORG, pais: 'BR'}, {cursor: 'não-é-cursor'})).rejects.toBeInstanceOf(ErroRequisicao);
+            const cursor = (valor) => Buffer.from(JSON.stringify(valor)).toString('base64url');
+            const filtro = {org: ORG, municipio: 'BR1302603'};
+            for (const k of [{PK: 'x'}, {PK: `ORG#${OUTRA}#MUN#BR1302603`, SK: 'ENVIO#1'}, {PK: `ORG#${ORG}#MUN#BR1302603`, SK: 1}]) {
+                await expect(listarLevantamentos(filtro, {cursor: cursor({p: 0, k})})).rejects.toBeInstanceOf(ErroRequisicao);
+            }
+            await expect(listarLevantamentos(filtro, {cursor: cursor({p: 0, k: {PK: `ORG#${ORG}#MUN#BR1302603`, SK: 'ENVIO#1'}})}))
+                .resolves.toEqual(expect.objectContaining({data: expect.any(Array)}));
         });
 
         it('limite fica entre 1 e 100', async () => {

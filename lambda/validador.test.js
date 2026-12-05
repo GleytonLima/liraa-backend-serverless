@@ -58,6 +58,13 @@ describe('validador (POST /liraa)', () => {
         expect(snsAdapter.publishSnsMessage).not.toHaveBeenCalled();
     });
 
+    test('corpo acima de 32 KB: 400 sem validar nem publicar', async () => {
+        const result = await enviar({organizacao: ORG, municipio_nome: 'x'.repeat(33 * 1024)});
+        expect(result.statusCode).toBe(400);
+        expect(validadorJsonSchema).not.toHaveBeenCalled();
+        expect(snsAdapter.publishSnsMessage).not.toHaveBeenCalled();
+    });
+
     test('território incoerente ou organização fora do formato: 400', async () => {
         expect((await enviar({organizacao: ORG, pais: 'HN', municipio_codigo: 'HN0101', regiao_codigo: 'HN02'})).statusCode).toBe(400);
         obterMembro.mockImplementation(jest.requireActual('./adapters/organizacoes-adapter').obterMembro);
