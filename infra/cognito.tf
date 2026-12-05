@@ -1,5 +1,7 @@
 resource "aws_cognito_user_pool" "example" {
-  name                       = "example-user-pool"
+  name = "example-user-pool"
+  # Os usuários ficam no pool: um engano no Terraform não pode apagá-lo
+  deletion_protection        = "ACTIVE"
   auto_verified_attributes   = []
   email_verification_message = "Código de verificação: {####}"
   email_verification_subject = "Verificação de e-mail"
@@ -56,9 +58,11 @@ resource "aws_cognito_user_pool_client" "example" {
   name                                 = "example-app-client"
   user_pool_id                         = aws_cognito_user_pool.example.id
   allowed_oauth_flows_user_pool_client = true
-  explicit_auth_flows                  = ["USER_PASSWORD_AUTH"]
-  generate_secret                      = false
-  allowed_oauth_flows                  = ["code"]
+  # Login só pelo Google (ADR-0007): nenhum fluxo de usuário e senha
+  explicit_auth_flows           = ["ALLOW_REFRESH_TOKEN_AUTH"]
+  prevent_user_existence_errors = "ENABLED"
+  generate_secret               = false
+  allowed_oauth_flows           = ["code"]
   allowed_oauth_scopes = [
     "email",
     "openid",
@@ -80,6 +84,36 @@ resource "aws_cognito_user_pool_client" "example" {
     id_token      = "minutes"
     refresh_token = "days"
   }
+}
+
+# Cliente do app rodando no computador de quem desenvolve (ng serve), separado do de produção
+resource "aws_cognito_user_pool_client" "desenvolvimento" {
+  depends_on                           = [aws_cognito_identity_provider.google]
+  name                                 = "liraa-desenvolvimento"
+  user_pool_id                         = aws_cognito_user_pool.example.id
+  allowed_oauth_flows_user_pool_client = true
+  explicit_auth_flows                  = ["ALLOW_REFRESH_TOKEN_AUTH"]
+  prevent_user_existence_errors        = "ENABLED"
+  generate_secret                      = false
+  allowed_oauth_flows                  = ["code"]
+  allowed_oauth_scopes                 = ["email", "openid", "profile"]
+  callback_urls                        = ["http://localhost:4200"]
+  supported_identity_providers         = ["Google"]
+
+  access_token_validity  = 3600
+  id_token_validity      = 60
+  refresh_token_validity = 10
+
+  token_validity_units {
+    access_token  = "seconds"
+    id_token      = "minutes"
+    refresh_token = "days"
+  }
+}
+
+output "cognito_cliente_desenvolvimento" {
+  description = "clientId do environment.ts do app (desenvolvimento)"
+  value       = aws_cognito_user_pool_client.desenvolvimento.id
 }
 
 # Grupos e usuários de exemplo removidos: as permissões são por organização (ADR-0018) e o
