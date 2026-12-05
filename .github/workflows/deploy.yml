@@ -8,8 +8,12 @@ on:
       - '**.md'
 
 permissions:
-  id-token: write
   contents: read
+
+# Um deploy por vez: o seguinte espera o anterior terminar (o estado do Terraform é um só).
+concurrency:
+  group: deploy
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -33,6 +37,10 @@ jobs:
   deploy:
     needs: test
     runs-on: ubuntu-latest
+    # Só o deploy entra na AWS (OIDC)
+    permissions:
+      id-token: write
+      contents: read
 
     steps:
     - name: Checkout code

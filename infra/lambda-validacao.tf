@@ -54,6 +54,7 @@ resource "aws_lambda_permission" "lambda_validacao" {
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.lambda_validacao.function_name
   principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_api_gateway_rest_api.example.execution_arn}/*/*/*"
 }
 
 resource "aws_cloudwatch_log_group" "lambda_validador" {

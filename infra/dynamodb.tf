@@ -11,6 +11,11 @@ resource "aws_dynamodb_table" "levantamentos" {
 
   deletion_protection_enabled = true
 
+  # Recuperação a um ponto no tempo (últimos 35 dias)
+  point_in_time_recovery {
+    enabled = true
+  }
+
   attribute {
     name = "PK"
     type = "S"
